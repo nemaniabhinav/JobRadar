@@ -18,6 +18,11 @@ jobs:
     timeout-minutes: 25
 
     env:
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT || '465' }}
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      REPORT_TO: ${{ secrets.REPORT_TO }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       GREENHOUSE_BOARDS: cloudflare,datadog,canonical,stripe,airbnb,figma,discord,reddit,roblox,dropbox,databricks,elastic,gitlab,twilio,hubspot,asana,notion,coinbase,brex,ramp,scaleai,anthropic,openai,duolingo,doordash,instacart,affirm,okta,hashicorp,mongodb,confluent,snowflake,atlassian
       LEVER_BOARDS: palantir,spotify,netflix,plaid,wealthfront,appdirect
@@ -59,3 +64,16 @@ jobs:
           path: /reports/*.xlsx
           if-no-files-found: error
           retention-days: 7
+
+      - name: Email daily report when configured
+        run: |
+          python - <<'PY'
+          import os, main
+          from datetime import datetime
+          required = ('SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'REPORT_TO')
+          if all(os.getenv(k) for k in required):
+              day = datetime.now(main.IST).date()
+              main.deliver(day, main.REPORTS / f'JobRadar_{day}.xlsx')
+          else:
+              print('::warning::Email delivery skipped: SMTP secrets are not configured')
+          PY
