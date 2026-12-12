@@ -1,0 +1,69 @@
+name: JobRadar Daily Automation
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 12 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jobradar-daily
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GREENHOUSE_BOARDS: cloudflare,datadog,canonical
+
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Scrape jobs and generate Excel
+        run: |
+          sudo mkdir -p /reports
+          sudo chown "$(id -u):$(id -g)" /reports
+          python - <<'PY'
+          import main
+          main.init()
+          main.scan()
+          with main.db() as c:
+              health = c.execute("SELECT * FROM health").fetchall()
+              if not any(r["status"].startswith("OK:") for r in health):
+                  raise RuntimeError("No successful sources")
+              day = main.datetime.now(main.IST).date()
+              existing = c.execute("SELECT 1 FROM reports WHERE day=%s", (day,)).fetchone()
+              if existing:
+                  rows = c.execute("SELECT * FROM jobs WHERE reported=%s", (day,)).fetchall()
+                  w = main.Workbook()
+                  w.remove(w.active)
+                  main.sheet(w, "New Jobs", rows, ["company","title","location","url","source","posted","first_seen","status"])
+                  main.sheet(w, "Source Health", health, ["source","status","checked"])
+                  w.save(main.REPORTS / f"JobRadar_{day}.xlsx")
+          if not existing:
+              main.report()
+          PY
+
+      - name: Upload Excel report
+        uses: actions/upload-artifact@v4
+        with:
+          name: JobRadar-Excel
+          path: /reports/*.xlsx
+          if-no-files-found: error
+          retention-days: 7
