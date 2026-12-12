@@ -98,20 +98,22 @@ def sheet(w,name,rows,cols):
     for cell in s[1]: cell.font=Font(bold=True,color='FFFFFF'); cell.fill=PatternFill('solid',fgColor='17365D')
     s.freeze_panes='A2'; s.auto_filter.ref=s.dimensions
     for col in s.columns: s.column_dimensions[col[0].column_letter].width=min(65,max(15,max(len(str(x.value or '')) for x in col)+2))
-def posted_today(r,day):
+def posted_in_window(r,cutoff):
     try:
         d=datetime.fromisoformat(r['posted'].replace('Z','+00:00'))
-        return d.tzinfo is not None and d.astimezone(IST).date()==day and r['status']!='Needs review'
+        return d.tzinfo is not None and cutoff-timedelta(hours=24)<=d<cutoff and r['status']!='Needs review'
     except (ValueError,TypeError,AttributeError): return False
 
 def report(send=True):
-    day=datetime.now(IST).date(); path=REPORTS/f'JobRadar_{day}.xlsx'
+    now=datetime.now(IST); cutoff=now.replace(hour=18,minute=0,second=0,microsecond=0)
+    if now<cutoff: cutoff=now
+    day=cutoff.date(); path=REPORTS/f'JobRadar_{day}.xlsx'
     with LOCK, db() as c:
         rows=c.execute("SELECT * FROM jobs WHERE reported=%s OR (reported IS NULL AND last_seen > now()-interval '24 hours') ORDER BY first_seen DESC",(day,)).fetchall()
         health=c.execute('SELECT * FROM health ORDER BY source').fetchall()
         w=Workbook(); w.remove(w.active)
         cols=['company','title','location','url','source','posted','first_seen','status']
-        fresh=[r for r in rows if posted_today(r,day)]
+        fresh=[r for r in rows if posted_in_window(r,cutoff)]
         review=[r for r in rows if not posted_today(r,day)]
         sheet(w,'New Jobs',fresh,cols)
         sheet(w,'Needs Review',review,cols)
