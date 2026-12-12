@@ -1,0 +1,25 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: radar
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      POSTGRES_DB: radar
+    volumes: [dbdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+  backend:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://radar:${DB_PASSWORD}@db:5432/radar
+    depends_on: [db]
+    volumes: [reports:/reports]
+    restart: unless-stopped
+  frontend:
+    build: ./frontend
+    ports: ['127.0.0.1:3000:3000']
+    depends_on: [backend]
+    restart: unless-stopped
+volumes:
+  dbdata:
+  reports:
