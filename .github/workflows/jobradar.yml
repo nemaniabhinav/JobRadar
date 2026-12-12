@@ -1,3 +1,4 @@
+
 name: JobRadar Daily Automation
 
 on:
@@ -18,12 +19,9 @@ jobs:
     timeout-minutes: 25
 
     env:
-      SMTP_HOST: ${{ secrets.SMTP_HOST }}
-      SMTP_PORT: ${{ secrets.SMTP_PORT || '465' }}
-      SMTP_USER: ${{ secrets.SMTP_USER }}
-      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-      REPORT_TO: ${{ secrets.REPORT_TO }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      REPORT_TO: ${{ secrets.REPORT_TO }}
       GREENHOUSE_BOARDS: cloudflare,datadog,canonical,stripe,airbnb,figma,discord,reddit,roblox,dropbox,databricks,elastic,gitlab,twilio,hubspot,asana,notion,coinbase,brex,ramp,scaleai,anthropic,openai,duolingo,doordash,instacart,affirm,okta,hashicorp,mongodb,confluent,snowflake,atlassian
       LEVER_BOARDS: palantir,spotify,netflix,plaid,wealthfront,appdirect
       ASHBY_BOARDS: linear,deel,remote,perplexity,elevenlabs,vercel,cursor
@@ -65,15 +63,57 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Email daily report when configured
+      - name: Send daily email using Resend
         run: |
           python - <<'PY'
-          import os, main
+          import os
+          import base64
+          import requests
+          from pathlib import Path
           from datetime import datetime
-          required = ('SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'REPORT_TO')
-          if all(os.getenv(k) for k in required):
-              day = datetime.now(main.IST).date()
-              main.deliver(day, main.REPORTS / f'JobRadar_{day}.xlsx')
-          else:
-              print('::warning::Email delivery skipped: SMTP secrets are not configured')
+          from zoneinfo import ZoneInfo
+
+          key = os.getenv("RESEND_API_KEY")
+          recipient = os.getenv("REPORT_TO")
+
+          if not key or not recipient:
+              raise RuntimeError("Missing RESEND_API_KEY or REPORT_TO")
+
+          day = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+          report = Path(f"/reports/JobRadar_{day}.xlsx")
+
+          if not report.exists():
+              raise RuntimeError("Excel report not found")
+
+          payload = {
+              "from": "JobRadar AI <onboarding@resend.dev>",
+              "to": [recipient],
+              "subject": f"JobRadar AI - Daily Opportunities - {day}",
+              "html": """
+              <h1>JobRadar AI</h1>
+              <p>Your daily job and internship opportunities are ready.</p>
+              <p>Download the attached Excel report to explore opportunities.</p>
+              <p><a href="https://job-radar-1jl6.vercel.app/">Open JobRadar Dashboard</a></p>
+              <p>Discover opportunities. Stay ahead.</p>
+              """,
+              "attachments": [
+                  {
+                      "filename": report.name,
+                      "content": base64.b64encode(report.read_bytes()).decode("ascii")
+                  }
+              ]
+          }
+
+          response = requests.post(
+              "https://api.resend.com/emails",
+              headers={
+                  "Authorization": f"Bearer {key}",
+                  "Content-Type": "application/json"
+              },
+              json=payload,
+              timeout=60
+          )
+
+          response.raise_for_status()
+          print("Email successfully submitted to Resend")
           PY
