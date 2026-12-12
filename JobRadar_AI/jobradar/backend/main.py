@@ -18,7 +18,8 @@ from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 IST=ZoneInfo('Asia/Kolkata')
-REPORTS=Path('/reports'); REPORTS.mkdir(exist_ok=True)
+REPORTS = Path(os.getenv('REPORT_DIR', '/tmp/reports' if os.getenv('VERCEL') else '/reports'))
+REPORTS.mkdir(parents=True, exist_ok=True)
 LOCK=threading.Lock()
 TECH=re.compile(r'engineer|developer|software|data|machine learning|artificial intelligence|\bai\b|devops|security|cloud|technical|qa\b|product|research|analyst|intern|frontend|backend|full.stack',re.I)
 def db(): return psycopg.connect(os.environ['DATABASE_URL'],row_factory=dict_row)
