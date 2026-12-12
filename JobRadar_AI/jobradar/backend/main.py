@@ -1,4 +1,5 @@
 import os, json, hashlib, re, time, smtplib, threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from email.message import EmailMessage
@@ -58,22 +59,28 @@ def collect(kind,b):
                 link=card.find_element(By.CSS_SELECTOR,b['link']).get_attribute('href')
                 yield b['company'],card.find_element(By.CSS_SELECTOR,b['title']).text,card.find_element(By.CSS_SELECTOR,b['location']).text,link,'','Needs review'
         finally: driver.quit()
+def scan_source(item):
+    kind,b=item
+    name=kind+':'+(b if isinstance(b,str) else b['company'])
+    try:
+        rows=list(collect(kind,b))
+        with db() as c:
+            batch=[]
+            for company,title,loc,url,posted,status in rows:
+                if not title.strip(): continue
+                if not posted: status='Needs review'
+                if urlsplit(url).scheme!='https': continue
+                key=hashlib.sha256('|'.join(map(norm,[company,title,loc])).encode()).hexdigest()
+                batch.append((key,company,title,loc,url,name,posted,status))
+            with c.cursor() as cur:
+                cur.executemany('''INSERT INTO jobs(id,company,title,location,url,source,posted,status) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET last_seen=now(),url=excluded.url,status=excluded.status,posted=excluded.posted''',batch)
+            c.execute('INSERT INTO health(source,status) VALUES(%s,%s) ON CONFLICT(source) DO UPDATE SET status=excluded.status,checked=now()',(name,f'OK: {len(rows)} listings'))
+    except Exception as e:
+        with db() as c: c.execute('INSERT INTO health(source,status) VALUES(%s,%s) ON CONFLICT(source) DO UPDATE SET status=excluded.status,checked=now()',(name,'ERROR: '+type(e).__name__))
+
 def scan():
-    with LOCK:
-        for kind,b in sources():
-            name=kind+':'+(b if isinstance(b,str) else b['company'])
-            try:
-                rows=list(collect(kind,b))
-                with db() as c:
-                    for company,title,loc,url,posted,status in rows:
-                        if not title.strip(): continue
-                        if not posted: status='Needs review'
-                        if urlsplit(url).scheme!='https': continue
-                        key=hashlib.sha256('|'.join(map(norm,[company,title,loc])).encode()).hexdigest()
-                        c.execute('''INSERT INTO jobs(id,company,title,location,url,source,posted,status) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET last_seen=now(),url=excluded.url,status=excluded.status,posted=excluded.posted''',(key,company,title,loc,url,name,posted,status))
-                    c.execute('INSERT INTO health(source,status) VALUES(%s,%s) ON CONFLICT(source) DO UPDATE SET status=excluded.status,checked=now()',(name,f'OK: {len(rows)} listings'))
-            except Exception as e:
-                with db() as c: c.execute('INSERT INTO health(source,status) VALUES(%s,%s) ON CONFLICT(source) DO UPDATE SET status=excluded.status,checked=now()',(name,'ERROR: '+type(e).__name__))
+    with LOCK, ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(scan_source, sources()))
 def safe(v):
     s=str(v or ''); return "'"+s if s.startswith(('=','+','-','@','\t','\r')) else s
 def sheet(w,name,rows,cols):
