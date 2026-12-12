@@ -50,18 +50,24 @@ jobs:
               if not any(r["status"].startswith("OK:") for r in health):
                   raise RuntimeError("No successful sources")
               day = main.datetime.now(main.IST).date()
-              existing = c.execute("SELECT 1 FROM reports WHERE day=%s", (day,)).fetchone()
-              if existing:
-                  rows = c.execute("SELECT * FROM jobs WHERE reported=%s", (day,)).fetchall()
-                  w = main.Workbook()
-                  w.remove(w.active)
-                  cols = ["company","title","location","url","source","posted","first_seen","status"]
-                  main.sheet(w, "New Jobs", [r for r in rows if r['status']!='Needs review' and str(r['posted'])[:10]==str(day)], cols)
-                  main.sheet(w, "Needs Review", [r for r in rows if r['status']=='Needs review' or str(r['posted'])[:10]!=str(day)], cols)
-                  main.sheet(w, "Source Health", health, ["source","status","checked"])
-                  w.save(main.REPORTS / f"JobRadar_{day}.xlsx")
-          if not existing:
-              main.report()
+              rows = c.execute("SELECT * FROM jobs WHERE reported=%s OR (reported IS NULL AND last_seen > now()-interval '24 hours') ORDER BY first_seen DESC", (day,)).fetchall()
+              w = main.Workbook()
+              w.remove(w.active)
+              cols = ["company","title","location","url","source","posted","first_seen","status"]
+              def today(r):
+                  try:
+                      d = main.datetime.fromisoformat(r['posted'].replace('Z','+00:00'))
+                      return d.tzinfo is not None and d.astimezone(main.IST).date()==day and r['status']!='Needs review'
+                  except (ValueError, TypeError, AttributeError):
+                      return False
+              main.sheet(w, "New Jobs", [r for r in rows if today(r)], cols)
+              main.sheet(w, "Needs Review", [r for r in rows if not today(r)], cols)
+              main.sheet(w, "Source Health", health, ["source","status","checked"])
+              path = main.REPORTS / f"JobRadar_{day}.xlsx"
+              w.save(path)
+              with c.cursor() as cur:
+                  cur.executemany("UPDATE jobs SET reported=%s WHERE id=%s AND reported IS NULL", [(day,r['id']) for r in rows])
+              c.execute("INSERT INTO reports(day,path) VALUES(%s,%s) ON CONFLICT(day) DO UPDATE SET path=excluded.path", (day,str(path)))
           PY
 
       - name: Upload Excel report
