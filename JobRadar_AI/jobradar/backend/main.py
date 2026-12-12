@@ -114,7 +114,7 @@ def report(send=True):
         w=Workbook(); w.remove(w.active)
         cols=['company','title','location','url','source','posted','first_seen','status']
         fresh=[r for r in rows if posted_in_window(r,cutoff)]
-        review=[r for r in rows if not posted_today(r,day)]
+        review=[r for r in rows if not posted_in_window(r,cutoff)]
         sheet(w,'New Jobs',fresh,cols)
         sheet(w,'Needs Review',review,cols)
         sheet(w,'Source Health',health,['source','status','checked'])
