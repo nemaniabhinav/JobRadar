@@ -19,7 +19,9 @@ jobs:
 
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
-      GREENHOUSE_BOARDS: cloudflare,datadog,canonical
+      GREENHOUSE_BOARDS: cloudflare,datadog,canonical,stripe,airbnb,figma,discord,reddit,roblox,dropbox,databricks,elastic,gitlab,twilio,hubspot,asana,notion,coinbase,brex,ramp,scaleai,anthropic,openai,duolingo,doordash,instacart,affirm,okta,hashicorp,mongodb,confluent,snowflake,atlassian
+      LEVER_BOARDS: palantir,spotify,netflix,plaid,wealthfront,appdirect
+      ASHBY_BOARDS: linear,deel,remote,perplexity,elevenlabs,vercel,cursor
 
     defaults:
       run:
@@ -53,7 +55,9 @@ jobs:
                   rows = c.execute("SELECT * FROM jobs WHERE reported=%s", (day,)).fetchall()
                   w = main.Workbook()
                   w.remove(w.active)
-                  main.sheet(w, "New Jobs", rows, ["company","title","location","url","source","posted","first_seen","status"])
+                  cols = ["company","title","location","url","source","posted","first_seen","status"]
+                  main.sheet(w, "New Jobs", [r for r in rows if r['status']!='Needs review' and str(r['posted'])[:10]==str(day)], cols)
+                  main.sheet(w, "Needs Review", [r for r in rows if r['status']=='Needs review' or str(r['posted'])[:10]!=str(day)], cols)
                   main.sheet(w, "Source Health", health, ["source","status","checked"])
                   w.save(main.REPORTS / f"JobRadar_{day}.xlsx")
           if not existing:
