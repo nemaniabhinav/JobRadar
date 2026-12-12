@@ -66,10 +66,11 @@ def scan():
                 rows=list(collect(kind,b))
                 with db() as c:
                     for company,title,loc,url,posted,status in rows:
-                        if not TECH.search(title) or not re.search(r'india|remote|bengaluru|bangalore|hyderabad|mumbai|pune|delhi|chennai|noida|gurugram|kolkata|ahmedabad|kochi|vijayawada|visakhapatnam',loc,re.I): continue
+                        if not title.strip(): continue
+                        if not posted: status='Needs review'
                         if urlsplit(url).scheme!='https': continue
                         key=hashlib.sha256('|'.join(map(norm,[company,title,loc])).encode()).hexdigest()
-                        c.execute('''INSERT INTO jobs(id,company,title,location,url,source,posted,status) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET last_seen=now(),url=excluded.url,status=excluded.status''',(key,company,title,loc,url,name,posted,status))
+                        c.execute('''INSERT INTO jobs(id,company,title,location,url,source,posted,status) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET last_seen=now(),url=excluded.url,status=excluded.status,posted=excluded.posted''',(key,company,title,loc,url,name,posted,status))
                     c.execute('INSERT INTO health(source,status) VALUES(%s,%s) ON CONFLICT(source) DO UPDATE SET status=excluded.status,checked=now()',(name,f'OK: {len(rows)} listings'))
             except Exception as e:
                 with db() as c: c.execute('INSERT INTO health(source,status) VALUES(%s,%s) ON CONFLICT(source) DO UPDATE SET status=excluded.status,checked=now()',(name,'ERROR: '+type(e).__name__))
@@ -89,7 +90,7 @@ def report():
             rows=c.execute("SELECT * FROM jobs WHERE reported IS NULL AND last_seen > now()-interval '24 hours' ORDER BY first_seen DESC").fetchall()
             health=c.execute('SELECT * FROM health').fetchall(); w=Workbook(); w.remove(w.active)
             cols=['company','title','location','url','source','posted','first_seen','status']
-            sheet(w,'New Jobs',rows,cols); sheet(w,'Needs Review',[r for r in rows if r['status']=='Needs review' or not r['posted']],cols); sheet(w,'Source Health',health,['source','status','checked']); w.save(path)
+            sheet(w,'New Jobs',[r for r in rows if r['status']!='Needs review' and r['posted'] and str(r['posted'])[:10]==str(day)],cols); sheet(w,'Needs Review',[r for r in rows if r['status']=='Needs review' or not r['posted'] or str(r['posted'])[:10]!=str(day)],cols); sheet(w,'Source Health',health,['source','status','checked']); w.save(path)
             for r in rows: c.execute('UPDATE jobs SET reported=%s WHERE id=%s',(day,r['id']))
             c.execute('INSERT INTO reports(day,path) VALUES(%s,%s)',(day,str(path)))
     deliver(day,path)
