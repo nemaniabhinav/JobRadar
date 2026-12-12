@@ -32,7 +32,16 @@ def init():
     raise RuntimeError('Database unavailable')
 def norm(s): return re.sub(r'[^a-z0-9]+',' ',s.lower()).strip()
 def get(url):
-    r=requests.get(url,timeout=25,headers={'User-Agent':'JobRadar/1.0 (public job feed reader)'}); r.raise_for_status(); return r.json()
+    for attempt in range(3):
+        try:
+            r=requests.get(url,timeout=(5,20),headers={'User-Agent':'JobRadar/1.0 (public job feed reader)'})
+            r.raise_for_status(); return r.json()
+        except requests.HTTPError as e:
+            if e.response.status_code not in (429,500,502,503,504) or attempt==2: raise
+            time.sleep(2**attempt)
+        except (requests.Timeout,requests.ConnectionError):
+            if attempt==2: raise
+            time.sleep(2**attempt)
 def sources():
     for kind, env in [('greenhouse','GREENHOUSE_BOARDS'),('lever','LEVER_BOARDS'),('ashby','ASHBY_BOARDS')]:
         for board in filter(None,os.getenv(env,'').split(',')): yield kind,board.strip()
@@ -76,7 +85,7 @@ def scan_source(item):
                 cur.executemany('''INSERT INTO jobs(id,company,title,location,url,source,posted,status) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET last_seen=now(),url=excluded.url,status=excluded.status,posted=excluded.posted''',batch)
             c.execute('INSERT INTO health(source,status) VALUES(%s,%s) ON CONFLICT(source) DO UPDATE SET status=excluded.status,checked=now()',(name,f'OK: {len(rows)} listings'))
     except Exception as e:
-        with db() as c: c.execute('INSERT INTO health(source,status) VALUES(%s,%s) ON CONFLICT(source) DO UPDATE SET status=excluded.status,checked=now()',(name,'ERROR: '+type(e).__name__))
+        with db() as c: c.execute('INSERT INTO health(source,status) VALUES(%s,%s) ON CONFLICT(source) DO UPDATE SET status=excluded.status,checked=now()',(name,'ERROR: '+type(e).__name__+(' '+str(e.response.status_code) if isinstance(e,requests.HTTPError) and e.response is not None else '')))
 
 def scan():
     with LOCK, ThreadPoolExecutor(max_workers=6) as pool:
@@ -89,18 +98,30 @@ def sheet(w,name,rows,cols):
     for cell in s[1]: cell.font=Font(bold=True,color='FFFFFF'); cell.fill=PatternFill('solid',fgColor='17365D')
     s.freeze_panes='A2'; s.auto_filter.ref=s.dimensions
     for col in s.columns: s.column_dimensions[col[0].column_letter].width=min(65,max(15,max(len(str(x.value or '')) for x in col)+2))
-def report():
+def posted_today(r,day):
+    try:
+        d=datetime.fromisoformat(r['posted'].replace('Z','+00:00'))
+        return d.tzinfo is not None and d.astimezone(IST).date()==day and r['status']!='Needs review'
+    except (ValueError,TypeError,AttributeError): return False
+
+def report(send=True):
     day=datetime.now(IST).date(); path=REPORTS/f'JobRadar_{day}.xlsx'
     with LOCK, db() as c:
-        existing=c.execute('SELECT * FROM reports WHERE day=%s',(day,)).fetchone()
-        if not existing:
-            rows=c.execute("SELECT * FROM jobs WHERE reported IS NULL AND last_seen > now()-interval '24 hours' ORDER BY first_seen DESC").fetchall()
-            health=c.execute('SELECT * FROM health').fetchall(); w=Workbook(); w.remove(w.active)
-            cols=['company','title','location','url','source','posted','first_seen','status']
-            sheet(w,'New Jobs',[r for r in rows if r['status']!='Needs review' and r['posted'] and str(r['posted'])[:10]==str(day)],cols); sheet(w,'Needs Review',[r for r in rows if r['status']=='Needs review' or not r['posted'] or str(r['posted'])[:10]!=str(day)],cols); sheet(w,'Source Health',health,['source','status','checked']); w.save(path)
-            for r in rows: c.execute('UPDATE jobs SET reported=%s WHERE id=%s',(day,r['id']))
-            c.execute('INSERT INTO reports(day,path) VALUES(%s,%s)',(day,str(path)))
-    deliver(day,path)
+        rows=c.execute("SELECT * FROM jobs WHERE reported=%s OR (reported IS NULL AND last_seen > now()-interval '24 hours') ORDER BY first_seen DESC",(day,)).fetchall()
+        health=c.execute('SELECT * FROM health ORDER BY source').fetchall()
+        w=Workbook(); w.remove(w.active)
+        cols=['company','title','location','url','source','posted','first_seen','status']
+        fresh=[r for r in rows if posted_today(r,day)]
+        review=[r for r in rows if not posted_today(r,day)]
+        sheet(w,'New Jobs',fresh,cols)
+        sheet(w,'Needs Review',review,cols)
+        sheet(w,'Source Health',health,['source','status','checked'])
+        w.save(path)
+        with c.cursor() as cur:
+            cur.executemany('UPDATE jobs SET reported=%s WHERE id=%s AND reported IS NULL',[(day,r['id']) for r in fresh])
+        c.execute('INSERT INTO reports(day,path) VALUES(%s,%s) ON CONFLICT(day) DO UPDATE SET path=excluded.path',(day,str(path)))
+    if send: deliver(day,path)
+    return path
 def deliver(day,path):
     if not os.getenv('SMTP_HOST'): return
     with db() as c:
