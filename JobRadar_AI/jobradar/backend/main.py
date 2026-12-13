@@ -511,6 +511,23 @@ def internship_title(title):
     return bool(re.search(r"\b(?:intern|internship|internships|trainee|apprentice)\b", title or "", re.I))
 
 
+def personal_match(r):
+    # Location evidence only; never infer worldwide remote eligibility.
+    location = r.get("location") or ""
+    title = r.get("title") or ""
+    india = bool(re.search(r"\bindia\b", location, re.I))
+    remote = bool(re.search(r"\bremote\b", location, re.I))
+    restricted = bool(re.search(r"\b(?:excluding|except|outside|not in)\b", location, re.I))
+    senior = bool(re.search(r"\b(?:senior|staff|principal|director|manager|lead|head|sr)\b", title, re.I))
+    early = internship_title(title) or bool(re.search(r"\b(?:junior|graduate|entry.level|fresher|new grad)\b", title, re.I))
+    relevant = bool(TECH.search(title))
+    eligibility = "India listed in location" if india and not restricted else "Not confirmed"
+    score = (40 if india and not restricted else 0) + (35 if early else 0) + (25 if relevant else 0)
+    return dict(r, india_eligibility=eligibility, match_score=score,
+                personal_match=india and not restricted and early and relevant and not senior,
+                remote_india_candidate=india and remote and not restricted)
+
+
 def posted_in_window(r, cutoff):
 
     try:
@@ -615,6 +632,16 @@ def report(send=True):
             w, "New Jobs", fresh, cols
         )
         sheet(w, "Internships", [r for r in fresh if internship_title(r["title"])], cols)
+        matched = [personal_match(r) for r in fresh]
+        personal_cols = cols + ["india_eligibility", "match_score"]
+        sheet(w, "Best Matches", sorted(
+            [r for r in matched if r["personal_match"]],
+            key=lambda r: r["match_score"], reverse=True), personal_cols)
+        sheet(w, "India Candidates", [r for r in matched
+              if r["india_eligibility"] == "India listed in location"], personal_cols)
+        sheet(w, "Remote India Candidates", [r for r in matched
+              if r["remote_india_candidate"]], personal_cols)
+
 
         sheet(
             w, "Rejection Summary", [{"status": reason, "count": count} for reason, count in sorted(rejected.items())], ["status", "count"]
