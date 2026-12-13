@@ -1,4 +1,5 @@
 """V3 report: automatically discovered employer ownership plus live ATS evidence."""
+import os
 import re
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
@@ -10,18 +11,18 @@ from employer_discovery import discover, matches
 
 
 def plain(value):
-    return re.sub(r"\\s+", " ", unescape(re.sub(r"<[^>]+>", " ", value or ""))).strip()
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", value or ""))).strip()
 
 
 def extract_evidence(description):
     # Preserve source sentences; never infer salary, eligibility or deadlines.
-    lines = [plain(x) for x in re.split(r"</(?:p|li|div)>|<br\\s*/?>|\\n", description or "", flags=re.I)]
+    lines = [plain(x) for x in re.split(r"</(?:p|li|div)>|<br\s*/?>|\n", description or "", flags=re.I)]
     def find(pattern):
         return " | ".join(x for x in lines if x and re.search(pattern, x, re.I))[:3000] or "Not disclosed"
-    return dict(eligibility=find(r"\\b(?:degree|bachelor|master|enrolled|graduat\\w*|qualification|eligib\\w*)\\b"),
-                experience=find(r"\\b(?:years? of experience|years? experience|experience required|no experience)\\b"),
-                salary=find(r"\\b(?:salary|stipend|compensation|pay range)\\b"),
-                deadline=find(r"\\b(?:application deadline|apply by|closing date)\\b"))
+    return dict(eligibility=find(r"\b(?:degree|bachelor|master|enrolled|graduat\w*|qualification|eligib\w*)\b"),
+                experience=find(r"\b(?:years? of experience|years? experience|experience required|no experience)\b"),
+                salary=find(r"\b(?:salary|stipend|compensation|pay range)\b"),
+                deadline=find(r"\b(?:application deadline|apply by|closing date)\b"))
 
 
 def board_records(source):
@@ -34,7 +35,7 @@ def board_records(source):
     if kind == "lever":
         data = main.get(f"https://api.lever.co/v0/postings/{board}?mode=json")
         return [(j["text"], j.get("categories", {}).get("location"), j["hostedUrl"], None,
-                 (j.get("descriptionPlain") or "") + "\\n" + "\\n".join(x.get("content", "") for x in j.get("lists", []))) for j in data]
+                 (j.get("descriptionPlain") or "") + "\n" + "\n".join(x.get("content", "") for x in j.get("lists", []))) for j in data]
     if kind == "ashby":
         data = main.get(f"https://api.ashbyhq.com/posting-api/job-board/{board}")
         return [(j["title"], j.get("location"), j["jobUrl"], j.get("publishedAt"), j.get("descriptionHtml") or j.get("descriptionPlain")) for j in data["jobs"] if j.get("isListed") is not False]
@@ -87,7 +88,7 @@ def generate(registry=None):
             failures.append(f"{source}: {type(exc).__name__}")
     if failures:
         raise RuntimeError("Source verification incomplete: " + ", ".join(failures))
-    cap = int(__import__("os").environ.get("MAX_APPLICATION_CHECKS", "150"))
+    cap = int(os.environ.get("MAX_APPLICATION_CHECKS", "150"))
     if cap < 1 or len(candidates) > cap:
         raise RuntimeError("Verification capacity exceeded; refusing partial report")
     accepted = []
