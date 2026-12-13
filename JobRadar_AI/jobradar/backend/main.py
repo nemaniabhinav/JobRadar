@@ -580,23 +580,35 @@ def report(send=True):
         healthy = {h["source"]: h["checked"] for h in health_rows
                    if h["status"].startswith("OK:") and
                    h["checked"] >= cutoff - timedelta(minutes=30)}
-        fresh = [
-            r for r in rows
-            if posted_in_window(r, cutoff)
-            and r["source"] in healthy
-            and r["last_seen"] >= cutoff - timedelta(minutes=30)
-        ]
+        rejected = {}
+        def reject(reason):
+            rejected[reason] = rejected.get(reason, 0) + 1
 
         unique = {}
-        for r in fresh:
-            unique.setdefault(canonical_url(r["url"]), r)
+        for r in rows:
+            if r["status"] != "Listed in official feed":
+                reject("Not active in official feed")
+            elif not r["posted"]:
+                reject("Missing publication timestamp")
+            elif not posted_in_window(r, cutoff):
+                reject("Invalid or outside 24-hour publication window")
+            elif r["source"] not in healthy or r["last_seen"] < cutoff - timedelta(minutes=30):
+                reject("Source evidence not recent")
+            else:
+                key = canonical_url(r["url"])
+                if key in unique:
+                    reject("Duplicate application URL")
+                else:
+                    unique[key] = r
+        fresh = []
         with ThreadPoolExecutor(max_workers=6) as pool:
             candidates = list(unique.values())
-            fresh = [r for r, ok in zip(candidates, pool.map(
-                application_available, [r["url"] for r in candidates])) if ok]
-
-        accepted = {r["id"] for r in fresh}
-        review = [r for r in rows if r["id"] not in accepted]
+            for r, ok in zip(candidates, pool.map(application_available, [r["url"] for r in candidates])):
+                if ok:
+                    fresh.append(r)
+                else:
+                    reject("Application availability not confirmed")
+        print("Report verification:", {"considered": len(rows), "accepted": len(fresh), "rejected": rejected})
 
         sheet(
             w, "New Jobs", fresh, cols
@@ -604,7 +616,7 @@ def report(send=True):
         sheet(w, "Internships", [r for r in fresh if internship_title(r["title"])], cols)
 
         sheet(
-            w, "Rejection Summary", [{"status": "Excluded: freshness, source health, active status or duplicate checks", "count": len(review)}], ["status", "count"]
+            w, "Rejection Summary", [{"status": reason, "count": count} for reason, count in sorted(rejected.items())], ["status", "count"]
         )
 
         sheet(
