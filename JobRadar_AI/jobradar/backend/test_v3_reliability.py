@@ -123,5 +123,48 @@ class ReliabilityTests(unittest.TestCase):
                 smtp.assert_not_called()
 
 
+    def test_test_delivery_requires_explicit_authorization(self):
+        with patch.dict(os.environ, {"JOBRADAR_DELIVERY_TEST": ""}), patch.object(d.main,"db") as db:
+            with self.assertRaises(RuntimeError):
+                d.deliver(Path("01-01-2000.xlsx"),test_delivery=True)
+            db.assert_not_called()
+
+    def test_test_delivery_success_uses_isolated_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(v.main,"REPORTS",Path(tmp)), \
+                patch.dict(os.environ,{"DATABASE_URL":"mock","SMTP_HOST":"mock",
+                    "SMTP_USER":"sender@example.org","SMTP_PASSWORD":"mock","REPORT_TO":"recipient@example.org",
+                    "JOBRADAR_DELIVERY_TEST":"1"}), \
+                patch.object(d.main,"db") as db, patch.object(d.smtplib,"SMTP_SSL") as smtp:
+            day=datetime.now(v.main.IST).date()
+            path=v.write_validated(day,[self.row()])
+            conn=db.return_value.__enter__.return_value
+            conn.execute.return_value.fetchone.return_value={"day":day}
+            client=smtp.return_value.__enter__.return_value
+            client.send_message.return_value={}
+            d.deliver(path,test_delivery=True)
+            msg=client.send_message.call_args.args[0]
+            self.assertTrue(msg["Subject"].startswith("[TEST]"))
+            self.assertEqual(next(msg.iter_attachments()).get_payload(decode=True),path.read_bytes())
+            for call in conn.execute.call_args_list:
+                self.assertIn("v3_delivery_test",call.args[0])
+            self.assertIn("SET status = 'sent'",conn.execute.call_args.args[0])
+
+    def test_ambiguous_smtp_failure_keeps_pending_test_claim(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(v.main,"REPORTS",Path(tmp)), \
+                patch.dict(os.environ,{"DATABASE_URL":"mock","SMTP_HOST":"mock",
+                    "SMTP_USER":"sender@example.org","SMTP_PASSWORD":"mock","REPORT_TO":"recipient@example.org",
+                    "JOBRADAR_DELIVERY_TEST":"1"}), \
+                patch.object(d.main,"db") as db, patch.object(d.smtplib,"SMTP_SSL") as smtp:
+            day=datetime.now(v.main.IST).date()
+            path=v.write_validated(day,[self.row()])
+            conn=db.return_value.__enter__.return_value
+            conn.execute.return_value.fetchone.return_value={"day":day}
+            smtp.return_value.__enter__.return_value.send_message.side_effect=OSError("connection lost")
+            with self.assertRaises(OSError):
+                d.deliver(path,test_delivery=True)
+            self.assertFalse(any("DELETE" in c.args[0] or "SET status" in c.args[0]
+                                 for c in conn.execute.call_args_list))
+
+
 if __name__ == "__main__":
     unittest.main()

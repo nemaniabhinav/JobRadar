@@ -1,4 +1,4 @@
-"""Generate and deliver only a validated V3 report; never send during branch CI."""
+"""Generate and deliver validated V3 reports; test sends use an isolated ledger."""
 import argparse
 import hashlib
 import os
@@ -11,12 +11,13 @@ import main
 import verified_report as report
 
 
-def message_for(path, sender, recipient):
+def message_for(path, sender, recipient, test_delivery=False):
     msg = EmailMessage()
-    msg["Subject"] = f"JobRadar daily verified report {path.stem}"
+    msg["Subject"] = ("[TEST] " if test_delivery else "") + f"JobRadar daily verified report {path.stem}"
     msg["From"] = sender
     msg["To"] = recipient
-    msg.set_content("Attached is the single-sheet V3 report. Listings were checked "
+    msg.set_content(("One-time delivery validation; no action required. " if test_delivery else "") +
+                    "Attached is the single-sheet V3 report. Listings were checked "
                     "against official employer ATS sources. Confirm eligibility with the employer.")
     msg.add_attachment(path.read_bytes(), maintype="application",
                        subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -24,7 +25,10 @@ def message_for(path, sender, recipient):
     return msg
 
 
-def deliver(path):
+def deliver(path, *, test_delivery=False):
+    if test_delivery and os.environ.get("JOBRADAR_DELIVERY_TEST") != "1":
+        raise RuntimeError("Explicit one-time delivery test authorization required")
+    ledger = "v3_delivery_test" if test_delivery else "v3_delivery"
     day = datetime.strptime(path.stem, "%d-%m-%Y").date()
     if day != datetime.now(main.IST).date():
         raise RuntimeError("Refusing to send a stale report")
@@ -33,21 +37,22 @@ def deliver(path):
         if not os.environ.get(key):
             raise RuntimeError(f"Missing delivery configuration: {key}")
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    msg = message_for(path, os.environ["SMTP_USER"], os.environ["REPORT_TO"])
+    msg = message_for(path, os.environ["SMTP_USER"], os.environ["REPORT_TO"], test_delivery)
     # Claim a date durably before SMTP. An ambiguous SMTP outcome must never be
     # auto-retried; an operator must reconcile it to avoid duplicate emails.
     with main.db() as conn:
-        conn.execute("""CREATE TABLE IF NOT EXISTS v3_delivery (
+        conn.execute(f"""CREATE TABLE IF NOT EXISTS {ledger} (
             day DATE PRIMARY KEY, digest TEXT NOT NULL,
             status TEXT NOT NULL CHECK (status IN ('pending', 'sent')))""")
-        claimed = conn.execute("""INSERT INTO v3_delivery(day, digest, status)
+        claimed = conn.execute(f"""INSERT INTO {ledger}(day, digest, status)
             VALUES (%s, %s, 'pending') ON CONFLICT(day) DO NOTHING RETURNING day""",
             (day, digest)).fetchone()
         if not claimed:
-            previous = conn.execute("SELECT status FROM v3_delivery WHERE day = %s",
+            previous = conn.execute(f"SELECT status FROM {ledger} WHERE day = %s",
                                     (day,)).fetchone()
             if previous and previous["status"] == "sent":
-                print("Daily V3 report already delivered; skipping duplicate email.")
+                print("Test email already accepted by SMTP; skipping duplicate." if test_delivery else
+                      "Daily V3 report already delivered; skipping duplicate email.")
                 return
             raise RuntimeError("Previous delivery outcome uncertain; manual reconciliation required")
     # Failures before sending are safe to release; once send_message starts,
@@ -62,21 +67,27 @@ def deliver(path):
             if refused:
                 raise RuntimeError("SMTP refused one or more recipients")
         with main.db() as conn:
-            conn.execute("UPDATE v3_delivery SET status = 'sent' WHERE day = %s AND digest = %s",
+            conn.execute(f"UPDATE {ledger} SET status = 'sent' WHERE day = %s AND digest = %s",
                          (day, digest))
+        print("Test email accepted by SMTP; test ledger marked sent." if test_delivery else
+              "Daily V3 email accepted by SMTP; delivery ledger marked sent.")
     except Exception:
         if not started:
             with main.db() as conn:
-                conn.execute("DELETE FROM v3_delivery WHERE day = %s AND digest = %s AND status = 'pending'",
+                conn.execute(f"DELETE FROM {ledger} WHERE day = %s AND digest = %s AND status = 'pending'",
                              (day, digest))
         raise
 
 
 def run():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--deliver", type=Path)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--deliver", type=Path)
+    group.add_argument("--test-delivery", type=Path)
     args = parser.parse_args()
-    if args.deliver:
+    if args.test_delivery:
+        deliver(args.test_delivery, test_delivery=True)
+    elif args.deliver:
         deliver(args.deliver)
     else:
         path = report.generate()
