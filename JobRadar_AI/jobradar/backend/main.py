@@ -882,7 +882,7 @@ def report(send=True):
             ("Application pages checked", len(candidates)),
             ("Application checks unsuccessful", len(needs_review)),
             ("Recently healthy sources", len(healthy)),
-            ("Employer ownership", "Independent verification pending"),
+            ("Employer ownership", "Official careers-page ATS link confirmed for scanned sources"),
             ("Eligibility", "India country/city/state and title evidence only; confirm requirements with employer"),
         ]
 
