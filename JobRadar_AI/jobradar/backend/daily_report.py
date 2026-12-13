@@ -1,11 +1,13 @@
 """Generate and deliver validated V3 reports; test sends use an isolated ledger."""
 import argparse
+import base64
 import hashlib
 import os
 from datetime import datetime
 from email.message import EmailMessage
 from pathlib import Path
 import smtplib
+import requests
 
 import main
 import verified_report as report
@@ -33,12 +35,16 @@ def deliver(path, *, test_delivery=False):
     if day != datetime.now(main.IST).date():
         raise RuntimeError("Refusing to send a stale report")
     report.validate_workbook(path, day)
-    for key in ("DATABASE_URL", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "REPORT_TO"):
+    use_resend = bool(os.getenv("RESEND_API_KEY"))
+    required = ("DATABASE_URL", "REPORT_TO") if use_resend else ("DATABASE_URL", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "REPORT_TO")
+    for key in required:
         if not os.environ.get(key):
             raise RuntimeError(f"Missing delivery configuration: {key}")
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    msg = message_for(path, os.environ["SMTP_USER"], os.environ["REPORT_TO"], test_delivery)
-    # Claim a date durably before SMTP. An ambiguous SMTP outcome must never be
+    sender = (os.getenv("REPORT_FROM") or "JobRadar AI <onboarding@resend.dev>") if use_resend else os.environ["SMTP_USER"]
+    msg = message_for(path, sender, os.environ["REPORT_TO"], test_delivery)
+    provider = "Resend" if use_resend else "SMTP"
+    # Claim a date durably before delivery. An ambiguous provider outcome must never be
     # auto-retried; an operator must reconcile it to avoid duplicate emails.
     with main.db() as conn:
         conn.execute(f"""CREATE TABLE IF NOT EXISTS {ledger} (
@@ -51,7 +57,7 @@ def deliver(path, *, test_delivery=False):
             previous = conn.execute(f"SELECT status FROM {ledger} WHERE day = %s",
                                     (day,)).fetchone()
             if previous and previous["status"] == "sent":
-                print("Test email already accepted by SMTP; skipping duplicate." if test_delivery else
+                print("Test email already accepted by provider; skipping duplicate." if test_delivery else
                       "Daily V3 report already delivered; skipping duplicate email.")
                 return
             raise RuntimeError("Previous delivery outcome uncertain; manual reconciliation required")
@@ -59,18 +65,41 @@ def deliver(path, *, test_delivery=False):
     # preserve the pending marker if anything is uncertain.
     started = False
     try:
-        with smtplib.SMTP_SSL(os.environ["SMTP_HOST"],
-                             int(os.getenv("SMTP_PORT") or "465"), timeout=30) as smtp:
-            smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+        if use_resend:
+            payload = {
+                "from": sender,
+                "to": [os.environ["REPORT_TO"]],
+                "subject": str(msg["Subject"]),
+                "text": msg.get_body(preferencelist=("plain",)).get_content(),
+                "attachments": [{"filename": path.name,
+                                 "content": base64.b64encode(path.read_bytes()).decode("ascii")}],
+            }
             started = True
-            refused = smtp.send_message(msg)
-            if refused:
-                raise RuntimeError("SMTP refused one or more recipients")
+            response = requests.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": "Bearer " + os.environ["RESEND_API_KEY"],
+                         "Content-Type": "application/json",
+                         "Idempotency-Key": f"jobradar-v3-{'test' if test_delivery else 'daily'}-{day.isoformat()}"},
+                json=payload, timeout=(5, 60), allow_redirects=False)
+            # Never log provider response bodies, credentials or recipient data.
+            if not 200 <= response.status_code < 300:
+                raise RuntimeError(f"Resend did not accept the email (HTTP {response.status_code})")
+            result = response.json()
+            if not isinstance(result, dict) or not result.get("id"):
+                raise RuntimeError("Resend acceptance could not be confirmed")
+        else:
+            with smtplib.SMTP_SSL(os.environ["SMTP_HOST"],
+                                 int(os.getenv("SMTP_PORT") or "465"), timeout=30) as smtp:
+                smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+                started = True
+                refused = smtp.send_message(msg)
+                if refused:
+                    raise RuntimeError("SMTP refused one or more recipients")
         with main.db() as conn:
             conn.execute(f"UPDATE {ledger} SET status = 'sent' WHERE day = %s AND digest = %s",
                          (day, digest))
-        print("Test email accepted by SMTP; test ledger marked sent." if test_delivery else
-              "Daily V3 email accepted by SMTP; delivery ledger marked sent.")
+        print(f"Test email accepted by {provider}; test ledger marked sent." if test_delivery else
+              f"Daily V3 email accepted by {provider}; delivery ledger marked sent.")
     except Exception:
         if not started:
             with main.db() as conn:

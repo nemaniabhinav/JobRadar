@@ -166,5 +166,47 @@ class ReliabilityTests(unittest.TestCase):
                                  for c in conn.execute.call_args_list))
 
 
+    def test_resend_delivery_uses_existing_configuration_and_attachment(self):
+        import base64
+        with tempfile.TemporaryDirectory() as tmp, patch.object(v.main,"REPORTS",Path(tmp)), \
+                patch.dict(os.environ,{"DATABASE_URL":"mock","RESEND_API_KEY":"mock",
+                    "REPORT_TO":"recipient@example.org","JOBRADAR_DELIVERY_TEST":"1",
+                    "SMTP_HOST":"","REPORT_FROM":""},clear=True), \
+                patch.object(d.main,"db") as db, patch.object(d.requests,"post") as post, \
+                patch.object(d.smtplib,"SMTP_SSL") as smtp:
+            day=datetime.now(v.main.IST).date()
+            path=v.write_validated(day,[self.row()])
+            conn=db.return_value.__enter__.return_value
+            conn.execute.return_value.fetchone.return_value={"day":day}
+            post.return_value.status_code=200
+            post.return_value.json.return_value={"id":"mock-email"}
+            d.deliver(path,test_delivery=True)
+            payload=post.call_args.kwargs["json"]
+            self.assertTrue(payload["subject"].startswith("[TEST]"))
+            self.assertEqual(payload["to"],["recipient@example.org"])
+            self.assertEqual(base64.b64decode(payload["attachments"][0]["content"]),path.read_bytes())
+            self.assertEqual(post.call_args.kwargs["headers"]["Idempotency-Key"],
+                             f"jobradar-v3-test-{day.isoformat()}")
+            self.assertFalse(post.call_args.kwargs["allow_redirects"])
+            smtp.assert_not_called()
+            self.assertIn("SET status = 'sent'",conn.execute.call_args.args[0])
+
+    def test_resend_rejection_never_marks_sent_or_retries(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(v.main,"REPORTS",Path(tmp)), \
+                patch.dict(os.environ,{"DATABASE_URL":"mock","RESEND_API_KEY":"mock",
+                    "REPORT_TO":"recipient@example.org","JOBRADAR_DELIVERY_TEST":"1"},clear=True), \
+                patch.object(d.main,"db") as db, patch.object(d.requests,"post") as post:
+            day=datetime.now(v.main.IST).date()
+            path=v.write_validated(day,[self.row()])
+            conn=db.return_value.__enter__.return_value
+            conn.execute.return_value.fetchone.return_value={"day":day}
+            post.return_value.status_code=403
+            with self.assertRaisesRegex(RuntimeError,"HTTP 403"):
+                d.deliver(path,test_delivery=True)
+            post.assert_called_once()
+            self.assertFalse(any("SET status" in c.args[0] or "DELETE" in c.args[0]
+                                 for c in conn.execute.call_args_list))
+
+
 if __name__ == "__main__":
     unittest.main()

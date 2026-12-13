@@ -40,6 +40,8 @@ jobs:
         env:
           JOBRADAR_DELIVERY_TEST: '1'
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          REPORT_FROM: ${{ vars.REPORT_FROM }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
@@ -47,12 +49,20 @@ jobs:
           REPORT_TO: ${{ secrets.REPORT_TO }}
         run: |
           set -euo pipefail
-          for key in DATABASE_URL SMTP_HOST SMTP_USER SMTP_PASSWORD REPORT_TO; do
+          for key in DATABASE_URL REPORT_TO; do
             if [[ -z "${!key:-}" ]]; then
               echo "::error::Missing required configuration: ${key}"
               exit 1
             fi
           done
+          if [[ -z "${RESEND_API_KEY:-}" ]]; then
+            for key in SMTP_HOST SMTP_USER SMTP_PASSWORD; do
+              if [[ -z "${!key:-}" ]]; then
+                echo "::error::Missing Resend key and SMTP fallback configuration: ${key}"
+                exit 1
+              fi
+            done
+          fi
           files=(/tmp/jobradar-delivery-test/*.xlsx)
           test "${#files[@]}" -eq 1
           python daily_report.py --test-delivery "${files[0]}"
