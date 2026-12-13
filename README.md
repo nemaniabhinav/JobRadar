@@ -4,7 +4,7 @@ Docker Compose deployment for a Linux cloud VM. Includes FastAPI, Next.js, Postg
 
 ## Setup
 1. Install Docker Engine and Docker Compose v2 on a cloud VM (suggested 2 vCPU, 4 GB RAM). Keep it running continuously.
-2. Copy `.env.example` to `.env`. Set a random alphanumeric DB_PASSWORD. Remove the example board and enter actual public board slugs for employers whose feed usage is permitted. Greenhouse board URLs, Lever jobs URLs and Ashby job board URLs contain the slug. Multiple slugs are comma separated. No credentials are needed for public ATS feeds where permitted.
+2. Copy `.env.example` to `.env`. Set a random alphanumeric DB_PASSWORD and a long random SCAN_API_TOKEN (generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`). Keep the token private; Compose passes it only to the backend and server-side frontend proxy. Remove the example board and enter actual public board slugs for employers whose feed usage is permitted. Greenhouse board URLs, Lever jobs URLs and Ashby job board URLs contain the slug. Multiple slugs are comma separated. No credentials are needed for public ATS feeds where permitted.
 3. Run `docker compose up -d --build` and `docker compose logs -f backend`.
 4. On your own computer use `ssh -L 3000:localhost:3000 USER@SERVER_IP` then open http://localhost:3000. Click Run scan. Check Source Health. The tunnel is intentionally private; use an authenticated HTTPS reverse proxy for public access.
 5. Configure SMTP_HOST, SMTP_USER, SMTP_PASSWORD and REPORT_TO for optional email. For Gmail use an app password if your account supports it, not your main password. Restart with `docker compose up -d --force-recreate backend`.
