@@ -13,8 +13,15 @@ async function proxy(req, { params }) {
     'https://job-radar-jade-eight.vercel.app'
   ).replace(/\/+$/, '');
 
+  // Keep the scan credential server-side; never expose it to browser code.
+  const headers = new Headers();
+  if (p === 'scan' && req.method === 'POST' && process.env.SCAN_API_TOKEN) {
+    headers.set('Authorization', 'Bearer ' + process.env.SCAN_API_TOKEN);
+  }
+
   const r = await fetch(`${backend}/${p}`, {
     method: req.method,
+    headers,
     cache: 'no-store'
   });
 
