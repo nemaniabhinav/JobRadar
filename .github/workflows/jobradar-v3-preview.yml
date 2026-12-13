@@ -1,0 +1,64 @@
+name: JobRadar V3 preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [jobradar-v2]
+    paths:
+      - '.github/workflows/jobradar-v3-preview.yml'
+permissions:
+  contents: read
+concurrency:
+  group: jobradar-v3-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      REPORT_DIR: /tmp/jobradar-v3-preview
+      VERIFIED_EMPLOYER_BOARDS: ${{ vars.VERIFIED_EMPLOYER_BOARDS }}
+      MAX_APPLICATION_CHECKS: '500'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest -v test_v3_export test_verified_report
+      - name: Check employer registry
+        run: |
+          python - <<'PY'
+          import os, json
+          registry = json.loads(os.getenv("VERIFIED_EMPLOYER_BOARDS") or "{}")
+          if not isinstance(registry, dict) or not registry:
+              raise SystemExit("BLOCKED: independently reviewed employer registry required")
+          PY
+      - name: Generate verified preview with bounded retries
+        run: |
+          for attempt in 1 2 3; do
+            if python verified_report.py; then exit 0; fi
+            sleep $((attempt * 15))
+          done
+          exit 1
+      - name: Validate single dated worksheet
+        run: |
+          python - <<'PY'
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from pathlib import Path
+          from openpyxl import load_workbook
+          day = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d-%m-%Y")
+          path = Path("/tmp/jobradar-v3-preview") / (day + ".xlsx")
+          w = load_workbook(path, read_only=True)
+          assert w.sheetnames == [day]
+          print("Verified report rows:", w.active.max_row - 1)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JobRadar-V3-preview
+          path: /tmp/jobradar-v3-preview/*.xlsx
+          if-no-files-found: error
+          retention-days: 14
