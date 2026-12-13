@@ -21,9 +21,12 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres:test-only@localhost:5432/jobradar_test
       REPORT_DIR: /tmp/jobradar-test
-      GREENHOUSE_BOARDS: anthropic,cloudflare,datadog
-      ASHBY_BOARDS: openai,notion,linear
-      LEVER_BOARDS: palantir
+
+      GREENHOUSE_BOARDS: affirm,airbnb,anthropic,appdirect,asana,brex,cloudflare,coinbase,databricks,datadog,discord,dropbox,duolingo,elastic,figma,gitlab,instacart,mongodb,okta,ramp,reddit,remote,roblox,scaleai,stripe,twilio,vercel,wise
+
+      ASHBY_BOARDS: cohere,elevenlabs,linear,notion,openai,perplexity,plaid,posthog,ramp,snowflake,supabase,zapier
+
+      LEVER_BOARDS: meesho,palantir,wealthfront
     defaults:
       run:
         working-directory: JobRadar_AI/jobradar/backend
