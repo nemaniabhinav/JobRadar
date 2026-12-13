@@ -173,6 +173,7 @@ def get(url):
 # JOB SOURCES
 
 def sources():
+    seen = set()
     for kind, env in [
         ("greenhouse", "GREENHOUSE_BOARDS"),
         ("lever", "LEVER_BOARDS"),
@@ -181,7 +182,10 @@ def sources():
         for board in filter(
             None, os.getenv(env, "").split(",")
         ):
-            yield kind, board.strip()
+            board = board.strip()
+            if board and (kind, board) not in seen:
+                seen.add((kind, board))
+                yield kind, board
 
     for config in json.loads(
         os.getenv("SELENIUM_SOURCES", "[]")
@@ -502,6 +506,10 @@ def application_available(url):
         return False
 
 
+def internship_title(title):
+    return bool(re.search(r"\b(?:intern|internship|internships|trainee|apprentice)\b", title or "", re.I))
+
+
 def posted_in_window(r, cutoff):
 
     try:
@@ -593,6 +601,7 @@ def report(send=True):
         sheet(
             w, "New Jobs", fresh, cols
         )
+        sheet(w, "Internships", [r for r in fresh if internship_title(r["title"])], cols)
 
         sheet(
             w, "Rejection Summary", [{"status": "Excluded: freshness, source health, active status or duplicate checks", "count": len(review)}], ["status", "count"]
