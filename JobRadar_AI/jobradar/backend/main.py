@@ -453,6 +453,14 @@ def sheet(w, name, rows, cols):
             safe(r.get(k)) for k in cols
         ])
 
+    if "url" in cols:
+        for cells in s.iter_rows(min_row=2, min_col=cols.index("url") + 1,
+                                 max_col=cols.index("url") + 1):
+            cell = cells[0]
+            if isinstance(cell.value, str) and cell.value.startswith("https://"):
+                cell.hyperlink = cell.value
+                cell.style = "Hyperlink"
+
     for cell in s[1]:
 
         cell.font = Font(
@@ -528,6 +536,9 @@ TECH_MATCH = re.compile(
 )
 
 
+NON_TECH = re.compile(r"\b(?:recruitment|recruiter|talent acquisition|human resources|hr|sales|marketing|content writer|content writing|account executive|customer support)\b", re.I)
+
+
 def personal_match(r):
     location = r.get("location") or ""
     title = r.get("title") or ""
@@ -544,9 +555,9 @@ def personal_match(r):
         r"\b(?:junior|graduate|entry.level|fresher|new grad|early.career)\b",
         title, re.I
     ))
-    relevant = bool(TECH_MATCH.search(title))
+    relevant = bool(TECH_MATCH.search(title)) and not NON_TECH.search(title)
     eligibility = "India listed in location" if india else "Not confirmed"
-    score = 40 * india + 35 * early + 25 * relevant
+    score = (35 * india + 25 * early + 40 * relevant) if relevant and not senior else 0
     return dict(r, india_eligibility=eligibility, match_score=score,
                 personal_match=india and early and relevant and not senior,
                 remote_india_candidate=india and remote)
@@ -809,7 +820,7 @@ def report(send=True):
                 else:
 
                     r["verification_status"] = (
-                        "Application availability not confirmed"
+                        "Application availability not confirmed (unsupported host, HTTP error or closure signal)"
                     )
 
                     failed_urls.add(
@@ -822,10 +833,12 @@ def report(send=True):
                         "Application availability not confirmed"
                     )
 
-        active = [
-            r for r in active
-            if canonical_url(r["url"]) not in failed_urls
-        ]
+        # Keep feed-listed jobs visible even if the page check is inconclusive.
+        # Never promote them to verified matches solely on feed evidence.
+        potential_matches = sorted(
+            [r for r in active if r["personal_match"]],
+            key=lambda r: r["match_score"], reverse=True
+        )
 
         fresh = [
             r for r in active
@@ -903,6 +916,9 @@ def report(send=True):
             == "India listed in location"
         ]
 
+        technical_internships = [r for r in india_internships
+                                 if r["personal_match"]]
+
         summary = [
             ("Report date", str(day)),
             ("Database records considered", len(rows)),
@@ -917,6 +933,8 @@ def report(send=True):
             ("Software jobs", len(software)),
             ("Fresher candidates", len(freshers)),
             ("Best matches", len(best_matches)),
+            ("Potential matches (eligibility unconfirmed)", len(potential_matches)),
+            ("India technical internships", len(technical_internships)),
             ("Publication date unverified", len(date_unverified)),
             ("Application pages checked", len(candidates)),
             ("Application checks unsuccessful", len(needs_review)),
@@ -956,6 +974,9 @@ def report(send=True):
             w, "Best Matches",
             best_matches, personal_cols
         )
+
+        sheet(w, "Potential Matches", potential_matches, personal_cols)
+        sheet(w, "India Technical Internships", technical_internships, personal_cols)
 
         sheet(
             w, "India Candidates",
