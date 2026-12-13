@@ -1,10 +1,7 @@
 name: JobRadar V3 preview
 on:
+  # Intentionally manual only: pushing code must never run the V3 preview.
   workflow_dispatch:
-  push:
-    branches: [jobradar-v2]
-    paths:
-      - '.github/workflows/jobradar-v3-preview.yml'
 permissions:
   contents: read
 concurrency:
@@ -19,7 +16,6 @@ jobs:
         working-directory: JobRadar_AI/jobradar/backend
     env:
       REPORT_DIR: /tmp/jobradar-v3-preview
-      VERIFIED_EMPLOYER_BOARDS: ${{ vars.VERIFIED_EMPLOYER_BOARDS }}
       MAX_APPLICATION_CHECKS: '500'
     steps:
       - uses: actions/checkout@v4
@@ -27,22 +23,10 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
-      - run: python -m unittest -v test_v3_export test_verified_report
-      - name: Check employer registry
-        run: |
-          python - <<'PY'
-          import os, json
-          registry = json.loads(os.getenv("VERIFIED_EMPLOYER_BOARDS") or "{}")
-          if not isinstance(registry, dict) or not registry:
-              raise SystemExit("BLOCKED: independently reviewed employer registry required")
-          PY
-      - name: Generate verified preview with bounded retries
-        run: |
-          for attempt in 1 2 3; do
-            if python verified_report.py; then exit 0; fi
-            sleep $((attempt * 15))
-          done
-          exit 1
+      - run: python -m py_compile main.py employer_discovery.py verified_report.py
+      - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification
+      - name: Generate verified preview using automatic employer discovery
+        run: python verified_report.py
       - name: Validate single dated worksheet
         run: |
           python - <<'PY'
