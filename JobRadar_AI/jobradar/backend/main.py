@@ -1,3 +1,558 @@
+
+import os
+import json
+import hashlib
+import re
+import time
+import smtplib
+import threading
+import hmac
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone, timedelta, date
+from zoneinfo import ZoneInfo
+from email.message import EmailMessage
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+
+import requests
+import psycopg
+
+from psycopg.rows import dict_row
+from fastapi import FastAPI, HTTPException, Header
+from fastapi.responses import Response
+from apscheduler.schedulers.background import BackgroundScheduler
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
+
+from selenium import webdriver
+from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+
+
+IST = ZoneInfo("Asia/Kolkata")
+
+REPORTS = Path(
+    os.getenv(
+        "REPORT_DIR",
+        "/tmp/reports" if os.getenv("VERCEL") else "/reports"
+    )
+)
+
+REPORTS.mkdir(parents=True, exist_ok=True)
+
+LOCK = threading.Lock()
+
+EXCEL_TYPE = (
+    "application/vnd.openxmlformats-officedocument."
+    "spreadsheetml.sheet"
+)
+
+TECH = re.compile(
+    r"engineer|developer|software|data|machine learning|"
+    r"artificial intelligence|\bai\b|devops|security|cloud|"
+    r"technical|qa\b|product|research|analyst|intern|"
+    r"frontend|backend|full.stack",
+    re.I
+)
+
+
+# DATABASE CONNECTION
+
+def db():
+    return psycopg.connect(
+        os.environ["DATABASE_URL"],
+        row_factory=dict_row
+    )
+
+
+def init():
+    for i in range(30):
+        try:
+            with db() as c:
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS jobs (
+                        id TEXT PRIMARY KEY,
+                        company TEXT,
+                        title TEXT,
+                        location TEXT,
+                        url TEXT,
+                        source TEXT,
+                        posted TEXT,
+                        first_seen TIMESTAMPTZ DEFAULT now(),
+                        last_seen TIMESTAMPTZ DEFAULT now(),
+                        status TEXT,
+                        reported DATE
+                    )
+                """)
+
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS health (
+                        source TEXT PRIMARY KEY,
+                        status TEXT,
+                        checked TIMESTAMPTZ DEFAULT now()
+                    )
+                """)
+
+                c.execute("""
+                    CREATE TABLE IF NOT EXISTS reports (
+                        day DATE PRIMARY KEY,
+                        path TEXT,
+                        delivered BOOLEAN DEFAULT FALSE,
+                        content BYTEA
+                    )
+                """)
+
+                c.execute("""
+                    ALTER TABLE reports
+                    ADD COLUMN IF NOT EXISTS content BYTEA
+                """)
+
+            return
+
+        except psycopg.OperationalError:
+            time.sleep(2)
+
+    raise RuntimeError("Database unavailable")
+
+
+# HELPER FUNCTIONS
+
+def norm(s):
+    return re.sub(
+        r"[^a-z0-9]+", " ", s.lower()
+    ).strip()
+
+
+def canonical_url(url):
+    p = urlsplit(url)
+    query = urlencode(sorted((k, v) for k, v in parse_qsl(p.query)
+                             if not k.lower().startswith("utm_")
+                             and k.lower() not in ("ref", "source", "gh_src")))
+    return urlunsplit((p.scheme.lower(), p.netloc.lower(),
+                       p.path.rstrip("/"), query, ""))
+
+
+def get(url):
+    for attempt in range(3):
+        try:
+            r = requests.get(
+                url,
+                timeout=(5, 20),
+                headers={
+                    "User-Agent":
+                    "JobRadar/1.0 (public job feed reader)"
+                }
+            )
+
+            r.raise_for_status()
+            return r.json()
+
+        except requests.HTTPError as e:
+            if (
+                e.response.status_code
+                not in (429, 500, 502, 503, 504)
+                or attempt == 2
+            ):
+                raise
+
+            time.sleep(2 ** attempt)
+
+        except (
+            requests.Timeout,
+            requests.ConnectionError
+        ):
+            if attempt == 2:
+                raise
+
+            time.sleep(2 ** attempt)
+
+
+# JOB SOURCES
+
+def sources():
+    seen = set()
+    for kind, env in [
+        ("greenhouse", "GREENHOUSE_BOARDS"),
+        ("lever", "LEVER_BOARDS"),
+        ("ashby", "ASHBY_BOARDS")
+    ]:
+        for board in filter(
+            None, os.getenv(env, "").split(",")
+        ):
+            board = board.strip()
+            if board and (kind, board) not in seen:
+                seen.add((kind, board))
+                yield kind, board
+
+    for config in json.loads(
+        os.getenv("SELENIUM_SOURCES", "[]")
+    ):
+        yield "selenium", config
+
+
+# JOB COLLECTION
+
+def collect(kind, b):
+
+    if kind == "greenhouse":
+
+        url = (
+            f"https://boards-api.greenhouse.io"
+            f"/v1/boards/{b}/jobs"
+        )
+
+        for j in get(url)["jobs"]:
+            yield (
+                b,
+                j["title"],
+                j["location"]["name"],
+                j["absolute_url"],
+                j.get("first_published") or "",
+                "Listed in official feed"
+            )
+
+    elif kind == "lever":
+
+        url = (
+            f"https://api.lever.co/v0/postings/"
+            f"{b}?mode=json"
+        )
+
+        for j in get(url):
+            yield (
+                b,
+                j["text"],
+                j.get("categories", {}).get(
+                    "location", ""
+                ),
+                j["hostedUrl"],
+                "",
+                "Listed in official feed"
+            )
+
+    elif kind == "ashby":
+
+        url = (
+            f"https://api.ashbyhq.com/"
+            f"posting-api/job-board/{b}"
+        )
+
+        for j in get(url)["jobs"]:
+            yield (
+                b,
+                j["title"],
+                j.get("location", ""),
+                j["jobUrl"],
+                j.get("publishedAt", ""),
+                "Listed in official feed"
+            )
+
+    else:
+
+        if not b.get("permission_confirmed"):
+            raise ValueError("Permission required")
+
+        opts = webdriver.ChromeOptions()
+
+        opts.binary_location = "/usr/bin/chromium"
+
+        opts.add_argument("--headless=new")
+        opts.add_argument("--no-sandbox")
+        opts.add_argument("--disable-dev-shm-usage")
+
+        driver = webdriver.Chrome(
+            service=Service("/usr/bin/chromedriver"),
+            options=opts
+        )
+
+        try:
+            driver.set_page_load_timeout(35)
+            driver.get(b["url"])
+
+            WebDriverWait(driver, 15).until(
+                lambda d: d.find_elements(
+                    By.CSS_SELECTOR, b["card"]
+                )
+            )
+
+            for card in driver.find_elements(
+                By.CSS_SELECTOR, b["card"]
+            ):
+
+                link = card.find_element(
+                    By.CSS_SELECTOR, b["link"]
+                ).get_attribute("href")
+
+                yield (
+                    b["company"],
+                    card.find_element(
+                        By.CSS_SELECTOR, b["title"]
+                    ).text,
+                    card.find_element(
+                        By.CSS_SELECTOR, b["location"]
+                    ).text,
+                    link,
+                    "",
+                    "Needs review"
+                )
+
+        finally:
+            driver.quit()
+
+
+# SCAN INDIVIDUAL SOURCE
+
+def scan_source(item):
+
+    kind, b = item
+
+    name = kind + ":" + (
+        b if isinstance(b, str) else b["company"]
+    )
+
+    try:
+
+        rows = list(collect(kind, b))
+        if not rows:
+            raise ValueError("Empty feed requires review before marking vacancies inactive")
+
+        with db() as c:
+
+            batch = []
+            scan_started = datetime.now(timezone.utc)
+
+            for (
+                company,
+                title,
+                loc,
+                url,
+                posted,
+                status
+            ) in rows:
+
+                if not title.strip():
+                    continue
+
+
+                if urlsplit(url).scheme != "https":
+                    continue
+
+                key = hashlib.sha256(
+                    "|".join(
+                        [norm(company), canonical_url(url)]
+                    ).encode()
+                ).hexdigest()
+
+                batch.append((
+                    key,
+                    company,
+                    title,
+                    loc,
+                    url,
+                    name,
+                    posted,
+                    status
+                ))
+
+            with c.cursor() as cur:
+
+                cur.executemany("""
+                    INSERT INTO jobs (
+                        id, company, title, location,
+                        url, source, posted, status
+                    )
+                    VALUES (
+                        %s, %s, %s, %s,
+                        %s, %s, %s, %s
+                    )
+                    ON CONFLICT(id)
+                    DO UPDATE SET
+                        last_seen = now(),
+                        url = excluded.url,
+                        status = excluded.status,
+                        posted = excluded.posted,
+                        company = excluded.company,
+                        title = excluded.title,
+                        location = excluded.location
+                """, batch)
+
+            c.execute("""
+                UPDATE jobs SET status = 'Inactive'
+                WHERE source = %s AND last_seen < %s
+            """, (name, scan_started))
+
+            c.execute("""
+                INSERT INTO health(source, status)
+                VALUES(%s, %s)
+                ON CONFLICT(source)
+                DO UPDATE SET
+                    status = excluded.status,
+                    checked = now()
+            """, (
+                name,
+                f"OK: {len(rows)} listings"
+            ))
+
+    except Exception as e:
+
+        error = "ERROR: " + type(e).__name__
+
+        if (
+            isinstance(e, requests.HTTPError)
+            and e.response is not None
+        ):
+            error += " " + str(e.response.status_code)
+
+        with db() as c:
+
+            c.execute("""
+                INSERT INTO health(source, status)
+                VALUES(%s, %s)
+                ON CONFLICT(source)
+                DO UPDATE SET
+                    status = excluded.status,
+                    checked = now()
+            """, (name, error))
+
+
+# SCAN ALL SOURCES
+
+def scan():
+
+    with LOCK, ThreadPoolExecutor(
+        max_workers=6
+    ) as pool:
+
+        list(pool.map(scan_source, sources()))
+
+
+# EXCEL HELPERS
+
+def safe(v):
+
+    s = str(v if v is not None else "")
+
+    if s.startswith(
+        ("=", "+", "-", "@", "\t", "\r")
+    ):
+        return "'" + s
+
+    return s
+
+
+def sheet(w, name, rows, cols):
+
+    s = w.create_sheet(name)
+
+    s.append(cols)
+
+    for r in rows:
+        s.append([
+            safe(r.get(k)) for k in cols
+        ])
+
+    for cell in s[1]:
+
+        cell.font = Font(
+            bold=True,
+            color="FFFFFF"
+        )
+
+        cell.fill = PatternFill(
+            "solid",
+            fgColor="17365D"
+        )
+
+    s.freeze_panes = "A2"
+    s.auto_filter.ref = s.dimensions
+
+    for col in s.columns:
+
+        s.column_dimensions[
+            col[0].column_letter
+        ].width = min(
+            65,
+            max(
+                15,
+                max(
+                    len(str(x.value or ""))
+                    for x in col
+                ) + 2
+            )
+        )
+
+
+def application_available(url):
+    # Only known public ATS hosts; never follow arbitrary redirects.
+    try:
+        p = urlsplit(url)
+        if (p.scheme != "https" or p.username or p.password
+                or p.port not in (None, 443)
+                or p.hostname not in {"jobs.ashbyhq.com", "boards.greenhouse.io",
+                                      "job-boards.greenhouse.io", "jobs.lever.co",
+                                      "jobs.eu.lever.co"}):
+            return False
+        with requests.get(url, timeout=(5, 12), allow_redirects=False,
+                          stream=True) as response:
+            if response.status_code != 200:
+                return False
+            body = next(response.iter_content(chunk_size=65536), b"").lower()
+            return bool(body) and not any(marker in body for marker in (
+                b"this job is no longer available", b"job posting not found",
+                b"this position has been filled", b"job is no longer accepting"))
+    except (requests.RequestException, ValueError):
+        return False
+
+
+def internship_title(title):
+    return bool(re.search(r"\b(?:intern|internship|internships|trainee|apprentice)\b", title or "", re.I))
+
+
+def personal_match(r):
+    # Location evidence only; never infer worldwide remote eligibility.
+    location = r.get("location") or ""
+    title = r.get("title") or ""
+    india = bool(re.search(r"\bindia\b", location, re.I))
+    remote = bool(re.search(r"\bremote\b", location, re.I))
+    restricted = bool(re.search(r"\b(?:excluding|except|outside|not in)\b", location, re.I))
+    senior = bool(re.search(r"\b(?:senior|staff|principal|director|manager|lead|head|sr)\b", title, re.I))
+    early = internship_title(title) or bool(re.search(r"\b(?:junior|graduate|entry.level|fresher|new grad)\b", title, re.I))
+    relevant = bool(TECH.search(title))
+    eligibility = "India listed in location" if india and not restricted else "Not confirmed"
+    score = (40 if india and not restricted else 0) + (35 if early else 0) + (25 if relevant else 0)
+    return dict(r, india_eligibility=eligibility, match_score=score,
+                personal_match=india and not restricted and early and relevant and not senior,
+                remote_india_candidate=india and remote and not restricted)
+
+
+def posted_in_window(r, cutoff):
+
+    try:
+
+        d = datetime.fromisoformat(
+            r["posted"].replace("Z", "+00:00")
+        )
+
+        return (
+            d.tzinfo is not None
+            and cutoff - timedelta(hours=24)
+            <= d < cutoff
+            and r["status"] == "Listed in official feed"
+        )
+
+    except (
+        ValueError,
+        TypeError,
+        AttributeError
+    ):
+        return False
+
+
+# GENERATE AND PERMANENTLY STORE REPORT
+
 def report(send=True):
 
     cutoff = datetime.now(IST)
@@ -476,4 +1031,264 @@ def report(send=True):
 
     return path
 
+# EMAIL DELIVERY
 
+def deliver(day, path):
+
+    if not os.getenv("SMTP_HOST"):
+        return
+
+    with db() as c:
+
+        record = c.execute("""
+            SELECT delivered, content
+            FROM reports
+            WHERE day = %s
+        """, (day,)).fetchone()
+
+        if not record or record["delivered"]:
+            return
+
+        content = record["content"]
+
+        if content is None:
+            content = path.read_bytes()
+
+        m = EmailMessage()
+
+        m["Subject"] = (
+            f"JobRadar daily report {day}"
+        )
+
+        m["From"] = os.environ["SMTP_USER"]
+        m["To"] = os.environ["REPORT_TO"]
+
+        m.set_content(
+            "Daily job report attached. "
+            "Check Source Health for collection failures."
+        )
+
+        m.add_attachment(
+            bytes(content),
+            maintype="application",
+            subtype=(
+                "vnd.openxmlformats-officedocument."
+                "spreadsheetml.sheet"
+            ),
+            filename=path.name
+        )
+
+        with smtplib.SMTP_SSL(
+            os.environ["SMTP_HOST"],
+            int(os.getenv("SMTP_PORT", "465")),
+            timeout=30
+        ) as s:
+
+            s.login(
+                os.environ["SMTP_USER"],
+                os.environ["SMTP_PASSWORD"]
+            )
+
+            s.send_message(m)
+
+        c.execute("""
+            UPDATE reports
+            SET delivered = TRUE
+            WHERE day = %s
+        """, (day,))
+
+
+# AUTOMATIC SCHEDULER
+
+@asynccontextmanager
+async def lifespan(app):
+
+    init()
+
+    scheduler = BackgroundScheduler(
+        timezone=IST
+    )
+
+    # Persistent server scheduling only.
+    # Vercel should use the GitHub Actions workflow.
+
+    if not os.getenv("VERCEL"):
+
+        scheduler.add_job(
+            scan,
+            "cron",
+            hour="6,10,13,16",
+            minute=0,
+            max_instances=1,
+            coalesce=True
+        )
+
+        scheduler.add_job(
+            scan,
+            "cron",
+            hour=17,
+            minute=15,
+            max_instances=1
+        )
+
+        scheduler.add_job(
+            report,
+            "cron",
+            hour=18,
+            minute=0,
+            misfire_grace_time=3600
+        )
+
+        scheduler.start()
+
+    try:
+        yield
+
+    finally:
+        if scheduler.running:
+            scheduler.shutdown(wait=False)
+
+
+# FASTAPI APPLICATION
+
+app = FastAPI(
+    title="JobRadar AI",
+    version="1.1.0",
+    lifespan=lifespan
+)
+
+
+# JOB LISTINGS API
+
+@app.get("/jobs")
+def jobs(limit: int = 100, offset: int = 0):
+
+    if not 1 <= limit <= 1000 or offset < 0:
+        raise HTTPException(status_code=400, detail="Invalid pagination")
+
+    with db() as c:
+
+        return c.execute("""
+            SELECT * FROM jobs
+            ORDER BY first_seen DESC
+            LIMIT %s OFFSET %s
+        """, (limit, offset)).fetchall()
+
+
+# SOURCE HEALTH API
+
+@app.get("/health")
+def health():
+
+    with db() as c:
+
+        return c.execute("""
+            SELECT * FROM health
+            ORDER BY source
+        """).fetchall()
+
+
+# REPORT LIST API
+
+@app.get("/reports")
+def reports():
+
+    with db() as c:
+
+        return c.execute("""
+            SELECT day, delivered
+            FROM reports
+            ORDER BY day DESC
+        """).fetchall()
+
+
+# PERMANENT EXCEL DOWNLOAD API
+
+@app.get("/reports/{day}")
+def download(day: str):
+
+    try:
+
+        if not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}", day
+        ):
+            raise ValueError()
+
+        report_day = date.fromisoformat(day)
+
+    except ValueError:
+
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid date. Use YYYY-MM-DD."
+        )
+
+    with db() as c:
+
+        record = c.execute("""
+            SELECT content
+            FROM reports
+            WHERE day = %s
+        """, (report_day,)).fetchone()
+
+    if record is None:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Report has not been generated."
+        )
+
+    content = record["content"]
+
+    # Support older reports if the local file still exists.
+
+    if content is None:
+
+        path = REPORTS / f"JobRadar_{day}.xlsx"
+
+        if not path.is_file():
+
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    "Old report file is unavailable. "
+                    "Run the daily report workflow again."
+                )
+            )
+
+        content = path.read_bytes()
+
+        with db() as c:
+
+            c.execute("""
+                UPDATE reports
+                SET content = %s
+                WHERE day = %s
+            """, (content, report_day))
+
+    return Response(
+        content=bytes(content),
+        media_type=EXCEL_TYPE,
+        headers={
+            "Content-Disposition":
+                f'attachment; filename="JobRadar_{day}.xlsx"',
+            "Cache-Control": "no-store"
+        }
+    )
+
+
+# MANUAL SCAN API
+
+@app.post("/scan")
+def run_scan(authorization: str = Header(default="")):
+
+    token = os.getenv("SCAN_API_TOKEN")
+    if not token or not hmac.compare_digest(authorization, "Bearer " + token):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    threading.Thread(
+        target=scan,
+        daemon=True
+    ).start()
+
+    return {"queued": True}
