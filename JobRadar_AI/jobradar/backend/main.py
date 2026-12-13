@@ -336,8 +336,6 @@ def scan_source(item):
                 if not title.strip():
                     continue
 
-                if not posted:
-                    status = "Needs review"
 
                 if urlsplit(url).scheme != "https":
                     continue
@@ -375,7 +373,10 @@ def scan_source(item):
                         last_seen = now(),
                         url = excluded.url,
                         status = excluded.status,
-                        posted = excluded.posted
+                        posted = excluded.posted,
+                        company = excluded.company,
+                        title = excluded.title,
+                        location = excluded.location
                 """, batch)
 
             c.execute("""
@@ -432,7 +433,7 @@ def scan():
 
 def safe(v):
 
-    s = str(v or "")
+    s = str(v if v is not None else "")
 
     if s.startswith(
         ("=", "+", "-", "@", "\t", "\r")
@@ -799,15 +800,18 @@ app = FastAPI(
 # JOB LISTINGS API
 
 @app.get("/jobs")
-def jobs():
+def jobs(limit: int = 100, offset: int = 0):
+
+    if not 1 <= limit <= 1000 or offset < 0:
+        raise HTTPException(status_code=400, detail="Invalid pagination")
 
     with db() as c:
 
         return c.execute("""
             SELECT * FROM jobs
             ORDER BY first_seen DESC
-            LIMIT 500
-        """).fetchall()
+            LIMIT %s OFFSET %s
+        """, (limit, offset)).fetchall()
 
 
 # SOURCE HEALTH API
