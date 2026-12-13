@@ -1,4 +1,3 @@
-
 name: JobRadar Daily Automation
 
 on:
@@ -22,9 +21,12 @@ jobs:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
       REPORT_TO: ${{ secrets.REPORT_TO }}
-      GREENHOUSE_BOARDS: cloudflare,datadog,canonical,stripe,airbnb,figma,discord,reddit,roblox,dropbox,databricks,elastic,gitlab,twilio,hubspot,asana,notion,coinbase,brex,ramp,scaleai,anthropic,openai,duolingo,doordash,instacart,affirm,okta,hashicorp,mongodb,confluent,snowflake,atlassian
-      LEVER_BOARDS: palantir,spotify,netflix,plaid,wealthfront,appdirect
-      ASHBY_BOARDS: linear,deel,remote,perplexity,elevenlabs,vercel,cursor
+
+      GREENHOUSE_BOARDS: affirm,airbnb,anthropic,appdirect,asana,brex,cloudflare,coinbase,databricks,datadog,discord,dropbox,duolingo,elastic,figma,gitlab,instacart,mongodb,okta,ramp,reddit,remote,roblox,scaleai,stripe,twilio,vercel,wise
+
+      LEVER_BOARDS: meesho,palantir,wealthfront
+
+      ASHBY_BOARDS: cohere,elevenlabs,linear,notion,openai,perplexity,plaid,posthog,ramp,snowflake,supabase,zapier
 
     defaults:
       run:
@@ -44,14 +46,26 @@ jobs:
         run: |
           sudo mkdir -p /reports
           sudo chown "$(id -u):$(id -g)" /reports
+
           python - <<'PY'
           import main
+
           main.init()
           main.scan()
+
           with main.db() as c:
-              health = c.execute("SELECT * FROM health WHERE checked > now()-interval '25 minutes'").fetchall()
-              if not any(r["status"].startswith("OK:") for r in health):
+              health = c.execute(
+                  "SELECT * FROM health WHERE checked > now()-interval '25 minutes'"
+              ).fetchall()
+
+              if not any(
+                  r["status"].startswith("OK:") for r in health
+              ):
                   raise RuntimeError("No successful recent sources")
+
+              for row in health:
+                  print(row)
+
           main.report(send=False)
           PY
 
@@ -69,6 +83,7 @@ jobs:
           import os
           import base64
           import requests
+
           from pathlib import Path
           from datetime import datetime
           from zoneinfo import ZoneInfo
@@ -77,10 +92,17 @@ jobs:
           recipient = os.getenv("REPORT_TO")
 
           if not key or not recipient:
-              raise RuntimeError("Missing RESEND_API_KEY or REPORT_TO")
+              raise RuntimeError(
+                  "Missing RESEND_API_KEY or REPORT_TO"
+              )
 
-          day = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-          report = Path(f"/reports/JobRadar_{day}.xlsx")
+          day = datetime.now(
+              ZoneInfo("Asia/Kolkata")
+          ).date()
+
+          report = Path(
+              f"/reports/JobRadar_{day}.xlsx"
+          )
 
           if not report.exists():
               raise RuntimeError("Excel report not found")
@@ -91,15 +113,18 @@ jobs:
               "subject": f"JobRadar AI - Daily Opportunities - {day}",
               "html": """
               <h1>JobRadar AI</h1>
-              <p>Your daily job and internship opportunities are ready.</p>
+              <p>Your daily job and internship report is ready.</p>
               <p>Download the attached Excel report to explore opportunities.</p>
+              <p>Review the source health and verification summary in the workbook.</p>
               <p><a href="https://job-radar-1jl6.vercel.app/">Open JobRadar Dashboard</a></p>
               <p>Discover opportunities. Stay ahead.</p>
               """,
               "attachments": [
                   {
                       "filename": report.name,
-                      "content": base64.b64encode(report.read_bytes()).decode("ascii")
+                      "content": base64.b64encode(
+                          report.read_bytes()
+                      ).decode("ascii")
                   }
               ]
           }
@@ -115,5 +140,6 @@ jobs:
           )
 
           response.raise_for_status()
+
           print("Email successfully submitted to Resend")
           PY
