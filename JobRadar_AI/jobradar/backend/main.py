@@ -6,6 +6,7 @@ import re
 import time
 import smtplib
 import threading
+import hmac
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta, date
@@ -19,7 +20,7 @@ import requests
 import psycopg
 
 from psycopg.rows import dict_row
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import Response
 from apscheduler.schedulers.background import BackgroundScheduler
 from openpyxl import Workbook
@@ -474,7 +475,7 @@ def posted_in_window(r, cutoff):
             d.tzinfo is not None
             and cutoff - timedelta(hours=24)
             <= d < cutoff
-            and r["status"] != "Needs review"
+            and r["status"] == "Listed in official feed"
         )
 
     except (
@@ -491,16 +492,7 @@ def report(send=True):
 
     now = datetime.now(IST)
 
-    cutoff = now.replace(
-        hour=18,
-        minute=0,
-        second=0,
-        microsecond=0
-    )
-
-    if now < cutoff:
-        cutoff = now
-
+    cutoff = now
     day = cutoff.date()
 
     path = REPORTS / f"JobRadar_{day}.xlsx"
@@ -553,7 +545,7 @@ def report(send=True):
         )
 
         sheet(
-            w, "Needs Review", review, cols
+            w, "Rejection Summary", [{"status": "Excluded: missing or out-of-window publication evidence", "count": len(review)}], ["status", "count"]
         )
 
         sheet(
@@ -852,7 +844,11 @@ def download(day: str):
 # MANUAL SCAN API
 
 @app.post("/scan")
-def run_scan():
+def run_scan(authorization: str = Header(default="")):
+
+    token = os.getenv("SCAN_API_TOKEN")
+    if not token or not hmac.compare_digest(authorization, "Bearer " + token):
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
     threading.Thread(
         target=scan,
