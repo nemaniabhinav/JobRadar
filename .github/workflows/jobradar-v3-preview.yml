@@ -25,6 +25,15 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m py_compile main.py employer_discovery.py verified_report.py external_source_policy.py
       - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy
+      - name: Guard automatic employer discovery integration
+        run: |
+          python - <<'PY'
+          import verified_report
+          from employer_discovery import discover
+          assert verified_report.discover is discover, "V3 report must use automatic employer discovery"
+          assert callable(verified_report.generate), "V3 report generator is unavailable"
+          print("V3 preview is wired to automatic employer-source discovery.")
+          PY
       - name: Generate verified preview using automatic employer discovery
         run: python verified_report.py
       - name: Validate single dated worksheet
