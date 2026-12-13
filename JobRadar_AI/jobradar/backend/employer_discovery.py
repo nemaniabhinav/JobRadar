@@ -86,6 +86,7 @@ def matches(url, source):
 def discover(seeds=None, http_get=requests.get):
     """Return employer-to-board evidence; skip every unproven candidate."""
     registry = {}
+    conflicted = set()
     for seed in (SEEDS if seeds is None else seeds):
         try:
             if len(seed) == 2:
@@ -119,6 +120,17 @@ def discover(seeds=None, http_get=requests.get):
                 if source is None:
                     continue
                 if expected_source is not None and source.casefold() != expected_source.casefold():
+                    continue
+                # A single ATS board cannot silently represent two different
+                # employers. Remove ambiguous mappings and keep them rejected,
+                # even if a later candidate repeats the same board.
+                key = source.casefold()
+                if key in conflicted:
+                    continue
+                previous = registry.get(source)
+                if previous and previous["company"].casefold() != company.casefold():
+                    registry.pop(source, None)
+                    conflicted.add(key)
                     continue
                 registry[source] = {
                     "company": company,
