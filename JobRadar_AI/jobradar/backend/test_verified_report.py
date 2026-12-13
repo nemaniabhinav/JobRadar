@@ -14,7 +14,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(v.extract_evidence("Join our team.")["eligibility"], "Not disclosed")
 
     def test_empty_registry(self):
-        with patch.dict("os.environ", {"VERIFIED_EMPLOYER_BOARDS": "{}"}):
+        with patch.object(v, "discover", return_value={}):
             with self.assertRaises(RuntimeError):
                 v.generate()
 
@@ -23,7 +23,7 @@ class EvidenceTests(unittest.TestCase):
             v.verified_rows("lever:example", dict(company="Example", official_careers_url="https://example.com/careers", reviewed_at="2000-01-01T00:00:00+00:00"))
 
     def test_closed_and_missing_eligibility(self):
-        employer = dict(company="Example", official_careers_url="https://example.com/careers", reviewed_at=datetime.now(v.main.IST).isoformat())
+        employer = dict(company="Example", official_careers_url="https://example.com/careers", reviewed_at=datetime.now(v.main.IST).isoformat(), board_evidence_url="https://jobs.lever.co/example")
         records = [("Software Engineer", "India", "https://jobs.lever.co/example/1", None, "Bachelor degree. Applications are closed"),
                    ("Software Engineer", "India", "https://jobs.lever.co/example/2", None, "Join us")]
         with patch.object(v, "board_records", return_value=records):
