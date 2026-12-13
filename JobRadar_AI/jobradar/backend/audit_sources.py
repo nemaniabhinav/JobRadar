@@ -13,8 +13,8 @@ from external_source_policy import integration_status
 # Independently researched candidates, never passed to the report generator.
 # Require both an exact provider-to-employer redirect and provider metadata.
 REVERSE_CANDIDATES = {
-    "Cloudflare": ("cloudflare", "https://www.cloudflare.com/careers/"),
-    "Stripe": ("stripe", "https://stripe.com/careers/search"),
+    "Cloudflare": ("cloudflare", "https://www.cloudflare.com/careers/#open-roles"),
+    "Stripe": ("stripe", "https://stripe.com/jobs/search"),
 }
 
 
