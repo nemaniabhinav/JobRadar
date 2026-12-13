@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import Mock
-from employer_discovery import discover, matches
+from employer_discovery import discover, matches, source_for_url
 
 
 class EmployerDiscoveryTests(unittest.TestCase):
@@ -41,6 +41,28 @@ class EmployerDiscoveryTests(unittest.TestCase):
     def test_malformed_source_is_rejected(self):
         self.assertFalse(matches("https://jobs.lever.co/acme/1", "unknown:acme"))
         self.assertFalse(matches("not a url", "lever:acme"))
+
+    def test_provider_and_slug_are_discovered_from_official_link(self):
+        response = Mock(status_code=200)
+        response.text = (
+            '<a href="https://jobs.ashbyhq.com/acme-team">Careers</a>'
+            '<a href="https://untrusted.example/acme">Other</a>'
+            '<a href="http://jobs.lever.co/insecure">Bad</a>'
+        )
+        result = discover(
+            [("Acme", "https://acme.example/careers")],
+            http_get=Mock(return_value=response),
+        )
+        self.assertEqual(list(result), ["ashby:acme-team"])
+        self.assertEqual(result["ashby:acme-team"]["company"], "Acme")
+
+    def test_source_extraction_rejects_unknown_hosts_and_bad_schemes(self):
+        self.assertEqual(
+            source_for_url("https://boards.greenhouse.io/acme/jobs/123"),
+            "greenhouse:acme"
+        )
+        self.assertIsNone(source_for_url("https://example.com/acme"))
+        self.assertIsNone(source_for_url("http://jobs.lever.co/acme"))
 
 
 if __name__ == "__main__":
