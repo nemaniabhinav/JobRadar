@@ -259,7 +259,16 @@ def scan_source(item):
 
         rows = list(collect(kind, b))
         if not rows:
-            raise ValueError("Empty feed requires review before marking vacancies inactive")
+            # An empty board is not evidence that every previously seen job closed.
+            # Keep prior rows unchanged and report the empty response explicitly.
+            with db() as c:
+                c.execute("""
+                    INSERT INTO health(source, status)
+                    VALUES(%s, %s)
+                    ON CONFLICT(source)
+                    DO UPDATE SET status = excluded.status, checked = now()
+                """, (name, "OK: 0 listings; existing jobs retained"))
+            return
 
         with db() as c:
 
@@ -363,12 +372,26 @@ def scan_source(item):
 # SCAN ALL SOURCES
 
 def scan():
+    with LOCK:
+        verified_sources = list(sources())
+        discovery_status = (
+            f"OK: {len(verified_sources)} employer-owned ATS boards confirmed"
+            if verified_sources else
+            "ERROR: no employer-to-ATS links could be confirmed"
+        )
+        with db() as c:
+            c.execute("""
+                INSERT INTO health(source, status)
+                VALUES(%s, %s)
+                ON CONFLICT(source)
+                DO UPDATE SET status = excluded.status, checked = now()
+            """, ("employer-discovery", discovery_status))
 
-    with LOCK, ThreadPoolExecutor(
-        max_workers=6
-    ) as pool:
+        if not verified_sources:
+            return
 
-        list(pool.map(scan_source, sources()))
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(scan_source, verified_sources))
 
 
 # EXCEL HELPERS
