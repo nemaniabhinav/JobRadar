@@ -308,6 +308,17 @@ def scan_source(item):
                     status
                 ))
 
+            # An apparently successful feed with no usable listings is not
+            # evidence that previously collected vacancies have closed.
+            if not batch:
+                c.execute("""
+                    INSERT INTO health(source, status)
+                    VALUES(%s, %s)
+                    ON CONFLICT(source)
+                    DO UPDATE SET status = excluded.status, checked = now()
+                """, (name, "OK: 0 usable listings; existing jobs retained"))
+                return
+
             with c.cursor() as cur:
 
                 cur.executemany("""
