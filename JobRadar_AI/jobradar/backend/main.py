@@ -210,7 +210,7 @@ def collect(kind, b):
                 j["title"],
                 j["location"]["name"],
                 j["absolute_url"],
-                "",
+                j.get("first_published") or "",
                 "Listed in official feed"
             )
 
