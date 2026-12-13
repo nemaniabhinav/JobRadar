@@ -1,0 +1,29 @@
+name: JobRadar Source Audit
+on:
+  push:
+    branches: [jobradar-v2]
+    paths:
+      - '.github/workflows/source-audit.yml'
+      - 'JobRadar_AI/jobradar/backend/audit_sources.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - run: python audit_sources.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-audit
+          path: JobRadar_AI/jobradar/backend/source-audit.json
+          if-no-files-found: error
