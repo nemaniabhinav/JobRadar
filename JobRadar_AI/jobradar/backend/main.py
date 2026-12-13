@@ -312,6 +312,8 @@ def scan_source(item):
     try:
 
         rows = list(collect(kind, b))
+        if not rows:
+            raise ValueError("Empty feed requires review before marking vacancies inactive")
 
         with db() as c:
 
@@ -478,6 +480,28 @@ def sheet(w, name, rows, cols):
         )
 
 
+def application_available(url):
+    # Only known public ATS hosts; never follow arbitrary redirects.
+    try:
+        p = urlsplit(url)
+        if (p.scheme != "https" or p.username or p.password
+                or p.port not in (None, 443)
+                or p.hostname not in {"jobs.ashbyhq.com", "boards.greenhouse.io",
+                                      "job-boards.greenhouse.io", "jobs.lever.co",
+                                      "jobs.eu.lever.co"}):
+            return False
+        with requests.get(url, timeout=(5, 12), allow_redirects=False,
+                          stream=True) as response:
+            if response.status_code != 200:
+                return False
+            body = next(response.iter_content(chunk_size=65536), b"").lower()
+            return bool(body) and not any(marker in body for marker in (
+                b"this job is no longer available", b"job posting not found",
+                b"this position has been filled", b"job is no longer accepting"))
+    except (requests.RequestException, ValueError):
+        return False
+
+
 def posted_in_window(r, cutoff):
 
     try:
@@ -558,7 +582,10 @@ def report(send=True):
         unique = {}
         for r in fresh:
             unique.setdefault(canonical_url(r["url"]), r)
-        fresh = list(unique.values())
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            candidates = list(unique.values())
+            fresh = [r for r, ok in zip(candidates, pool.map(
+                application_available, [r["url"] for r in candidates])) if ok]
 
         accepted = {r["id"] for r in fresh}
         review = [r for r in rows if r["id"] not in accepted]
