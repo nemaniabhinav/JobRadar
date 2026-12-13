@@ -17,6 +17,9 @@ services:
     restart: unless-stopped
   frontend:
     build: ./frontend
+    environment:
+      BACKEND_URL: http://backend:8000
+      SCAN_API_TOKEN: ${SCAN_API_TOKEN:?set SCAN_API_TOKEN}
     ports: ['127.0.0.1:3000:3000']
     depends_on: [backend]
     restart: unless-stopped
