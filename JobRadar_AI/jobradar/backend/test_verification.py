@@ -42,6 +42,48 @@ class VerificationTests(unittest.TestCase):
         response.iter_content.return_value = iter([b"Apply for this job"])
         self.assertTrue(main.application_available(url))
 
+    @patch.dict(os.environ, {
+        "GREENHOUSE_BOARDS": "unverified-manual-board",
+        "LEVER_BOARDS": "unverified-manual-lever",
+        "ASHBY_BOARDS": "unverified-manual-ashby"
+    })
+    @patch("main.discover")
+    def test_sources_use_only_automatically_verified_employers(self, discover):
+        discover.return_value = {
+            "lever:acme": {
+                "company": "Acme",
+                "official_careers_url": "https://acme.example/careers",
+                "board_evidence_url": "https://jobs.lever.co/acme",
+                "reviewed_at": datetime.now(timezone.utc).isoformat()
+            },
+            "lever:other": {
+                "company": "Other",
+                "official_careers_url": "https://other.example/careers",
+                "board_evidence_url": "https://jobs.lever.co/not-other",
+                "reviewed_at": datetime.now(timezone.utc).isoformat()
+            }
+        }
+        rows = list(main.sources())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], "lever")
+        self.assertEqual(rows[0][1]["company"], "Acme")
+        self.assertEqual(rows[0][1]["board"], "acme")
+
+    @patch("main.get")
+    def test_collect_rejects_listing_from_another_ats_board(self, get):
+        get.return_value = [
+            {"text": "Software Engineer", "categories": {"location": "India"},
+             "hostedUrl": "https://jobs.lever.co/acme/123"},
+            {"text": "Fake listing", "categories": {"location": "India"},
+             "hostedUrl": "https://jobs.lever.co/other/456"}
+        ]
+        rows = list(main.collect("lever", {
+            "board": "acme", "company": "Acme"
+        }))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], "Acme")
+        self.assertEqual(rows[0][3], "https://jobs.lever.co/acme/123")
+
 
 if __name__ == "__main__":
     unittest.main()
