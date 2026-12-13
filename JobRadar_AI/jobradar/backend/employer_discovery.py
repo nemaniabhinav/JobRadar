@@ -32,12 +32,20 @@ class Links(HTMLParser):
         super().__init__()
         self.urls = []
 
-    def handle_starttag(self, tag, attrs):
+    def _capture(self, tag, attrs):
         if tag in ("a", "iframe"):
             self.urls.extend(
                 value for key, value in attrs
                 if key in ("href", "src") and value
             )
+
+    def handle_starttag(self, tag, attrs):
+        self._capture(tag, attrs)
+
+    def handle_startendtag(self, tag, attrs):
+        # HTMLParser sends self-closing iframe embeds here rather than
+        # handle_starttag; these can be the only ATS link on a careers page.
+        self._capture(tag, attrs)
 
 
 def source_for_url(url):
