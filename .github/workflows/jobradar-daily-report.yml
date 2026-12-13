@@ -7,6 +7,8 @@ on:
   push:
     branches: [jobradar-v2]
     paths:
+      # A dated marker is updated by the external 18:00 IST scheduler while main is frozen.
+      - '.github/jobradar-daily-trigger.txt'
       - '.github/workflows/jobradar-daily-report.yml'
       - 'JobRadar_AI/jobradar/backend/verified_report.py'
       - 'JobRadar_AI/jobradar/backend/daily_report.py'
