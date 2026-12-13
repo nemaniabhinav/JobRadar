@@ -22,11 +22,11 @@ jobs:
       RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
       REPORT_TO: ${{ secrets.REPORT_TO }}
 
-      GREENHOUSE_BOARDS: affirm,airbnb,anthropic,appdirect,asana,brex,cloudflare,coinbase,databricks,datadog,discord,dropbox,duolingo,elastic,figma,gitlab,instacart,mongodb,okta,ramp,reddit,remote,roblox,scaleai,stripe,twilio,vercel,wise
+      GREENHOUSE_BOARDS: affirm,airbnb,anthropic,appdirect,asana,brex,cloudflare,coinbase,databricks,datadog,discord,dropbox,duolingo,elastic,figma,gitlab,groww,inmobi,instacart,mongodb,observeai,okta,ramp,reddit,remote,roblox,rubrik,scaleai,slice,stripe,twilio,vercel,wise
 
-      LEVER_BOARDS: meesho,palantir,wealthfront
+      LEVER_BOARDS: cred,meesho,palantir,paytm,wealthfront
 
-      ASHBY_BOARDS: cohere,elevenlabs,linear,notion,openai,perplexity,plaid,posthog,ramp,snowflake,supabase,zapier
+      ASHBY_BOARDS: cohere,elevenlabs,linear,notion,openai,perplexity,plaid,posthog,ramp,snowflake,supabase,tekion,zapier
 
     defaults:
       run:
