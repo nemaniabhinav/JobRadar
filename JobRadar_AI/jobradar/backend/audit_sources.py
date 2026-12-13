@@ -3,7 +3,7 @@ import concurrent.futures
 import json
 import requests
 
-# Existing global employer candidates
+# Global employer candidates
 BOARDS = """
 openai netflix cursor atlassian snowflake
 notion hubspot doordash hashicorp confluent
@@ -17,10 +17,9 @@ perplexity elevenlabs vercel rippling
 retool posthog supabase huggingface mistral
 cohere datarobot zapier automattic canva
 shopify wise revolut
-razorpay meesho swiggy phonepe
 """.split()
 
-# Expanded Indian and technology employer candidates
+# Indian employer candidates
 BOARDS += """
 razorpay phonepe paytm cred groww zerodha
 meesho flipkart swiggy zomato zepto
@@ -33,36 +32,169 @@ sarvamai krutrim yellowai
 observeai uniphore madstreetden
 sprinklr nutanix rubrik
 thoughtspot tekion
+atlan webengage whatfix highradius
+gainsight mindtickle leadsquared
+zeta openmoney niyo moneyview
+lendingkart kreditbee indmoney
+angelone policybazaar paisabazaar
+acko digitinsurance
+ninjacart dehaat agrim
+udaan ofbusiness moglix
+infra-market zetwerk
+urbancompany nobroker
+housing magicbricks
+cars24 spinny carwale
+games24x7 mpl nazara
+unacademy vedantu upgrad
+scaler simplilearn
+masaischool codingninjas physicswallah
+practo healthifyme cultfit healthplix
+pharmeasy tata1mg
+porter shiprocket delhivery
+shadowfax blackbuck locus fareye
+glance dailyhunt pocketfm kukufm
+apna workindia
+internshala cutshort hirect instahyre
+hackerrank hackerearth interviewbit
 """.split()
 
-# Remove duplicate employer identifiers
-BOARDS = sorted(set(BOARDS))
+# AI, ML, DL and technology employers
+BOARDS += """
+nvidia amd intel arm qualcomm broadcom
+cisco juniper arista
+purestorage cohesity
+sentinelone crowdstrike zscaler netskope
+snyk wiz tenable rapid7 cyberark
+digitalocean linode docker canonical
+redhat suse grafana grafanalabs
+clickhouse cockroachlabs timescale redis
+redpanda airbyte fivetran
+dbt-labs montecarlo
+astronomer dagster prefect
+weightsandbiases wandb neptuneai
+comet modal togetherai fireworksai
+groq cerebras sambanova lambda
+runpod replicate baseten anyscale
+deepgram assemblyai speechmatics
+synthesia heygen runway pika
+lumaai midjourney stabilityai characterai
+replit sourcegraph tabnine codeium
+windsurf stackblitz bolt lovable
+langchain llamaindex pinecone weaviate
+qdrant milvus zilliz chroma
+dify flowise n8n make
+airtable monday miro clickup coda
+grammarly quora medium
+substack patreon coursera udemy skillshare
+todoist calendly typeform
+intercom zendesk
+oyster papayaglobal
+checkoutcom adyen klarna
+n26 monzo mercury chime
+sofi robinhood kraken blockchain
+chainalysis alchemy consensys polygon
+aptoslabs solanalabs
+bolttech
+""".split()
+
+# Additional software and engineering candidates
+BOARDS += """
+microsoft google amazon apple meta
+salesforce oracle sap servicenow
+adobe intuit workday
+atlassian zoom slack
+github gitkraken jetbrains
+hashnode devrev
+thoughtworks globant epam
+publicissapient
+tcs infosys wipro hcltech
+techmahindra persistent
+coforge mphasis
+accenture cognizant capgemini
+deloitte ey kpmg pwc
+quantiphi fractal tigeranalytics
+tredence latentview
+sigmoid mathco
+mu-sigma
+nagarro
+zensar
+sonata-software
+newrelic dynatrace
+appdynamics
+mixpanel amplitude
+segment heap
+launchdarkly
+contentful sanity
+netlify render railway flyio
+temporal
+planetscale neon
+auth0 clerk
+workos
+posthog
+airwallex
+chargepoint
+toast
+samsara
+flexport
+gusto
+justworks
+faire
+instabase
+abnormal-security
+vanta
+drata
+materialize
+starburst
+dremio
+""".split()
+
+# Normalize and remove duplicate identifiers
+BOARDS = sorted({
+    board.strip().lower()
+    for board in BOARDS
+    if board.strip()
+})
 
 # Public ATS endpoints
 FEEDS = {
-    "greenhouse": "https://boards-api.greenhouse.io/v1/boards/{}/jobs",
-    "lever": "https://api.lever.co/v0/postings/{}?mode=json",
-    "ashby": "https://api.ashbyhq.com/posting-api/job-board/{}",
+    "greenhouse":
+        "https://boards-api.greenhouse.io/v1/boards/{}/jobs",
+
+    "lever":
+        "https://api.lever.co/v0/postings/{}?mode=json",
+
+    "ashby":
+        "https://api.ashbyhq.com/posting-api/job-board/{}",
 }
 
 
 def probe(item):
     kind, board = item
 
+    url = FEEDS[kind].format(board)
+
     result = {
         "kind": kind,
-        "board": board
+        "board": board,
+        "url": url,
+        "count": 0,
+        "ownership_verified": False
     }
 
     try:
         with requests.get(
-            FEEDS[kind].format(board),
+            url,
             timeout=(5, 15),
             allow_redirects=False
         ) as response:
 
             result["http"] = response.status_code
-            response.raise_for_status()
+
+            if response.status_code != 200:
+                result["status"] = (
+                    f"HTTP_{response.status_code}"
+                )
+                return result
 
             payload = response.json()
 
@@ -75,15 +207,21 @@ def probe(item):
             if not isinstance(jobs, list):
                 raise ValueError("Invalid feed")
 
+            if not all(
+                isinstance(job, dict)
+                for job in jobs
+            ):
+                raise ValueError("Invalid job records")
+
             result["count"] = len(jobs)
 
             result["publication_fields"] = sorted({
-                k
-                for j in jobs[:20]
-                for k in j
+                key
+                for job in jobs[:20]
+                for key in job
                 if any(
-                    x in k.lower()
-                    for x in (
+                    word in key.lower()
+                    for word in (
                         "publish",
                         "posted",
                         "created",
@@ -102,6 +240,7 @@ def probe(item):
         KeyError,
         TypeError
     ) as exc:
+
         result["status"] = type(exc).__name__
 
     return result
@@ -123,6 +262,7 @@ if __name__ == "__main__":
     with concurrent.futures.ThreadPoolExecutor(
         max_workers=6
     ) as pool:
+
         results = list(pool.map(probe, tasks))
 
     with open(
@@ -130,31 +270,43 @@ if __name__ == "__main__":
         "w",
         encoding="utf-8"
     ) as out:
+
         json.dump(results, out, indent=2)
 
     candidates = [
-        r for r in results
-        if r["status"] == "candidate"
+        row for row in results
+        if row["status"] == "candidate"
     ]
 
     empty = [
-        r for r in results
-        if r["status"] == "empty"
+        row for row in results
+        if row["status"] == "empty"
     ]
 
     failed = [
-        r for r in results
-        if r["status"] not in ("candidate", "empty")
+        row for row in results
+        if row["status"] not in (
+            "candidate", "empty"
+        )
     ]
 
+    total_listings = sum(
+        row["count"]
+        for row in candidates
+    )
+
     print("\n========== AUDIT SUMMARY ==========")
+
     print(f"Employers checked: {len(BOARDS)}")
     print(f"Endpoints checked: {len(results)}")
     print(f"Candidate feeds: {len(candidates)}")
     print(f"Empty feeds: {len(empty)}")
     print(f"Failed endpoints: {len(failed)}")
+    print(f"Raw job listings: {total_listings}")
+    print("Employer ownership verification: Pending")
 
     print("\n========== CANDIDATE FEEDS ==========")
+
     print(json.dumps(candidates, indent=2))
 
     print("\nAudit saved to source-audit.json")
