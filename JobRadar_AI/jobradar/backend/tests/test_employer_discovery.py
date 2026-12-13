@@ -126,5 +126,42 @@ class EmployerDiscoveryTests(unittest.TestCase):
         )
 
 
+    def test_registry_loads_only_valid_candidate_entries(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from employer_discovery import load_registry
+
+        payload = {
+            "schema_version": 1,
+            "employers": [
+                {"company": "Acme", "careers_url": "https://acme.example/careers"},
+                {"company": "acme", "careers_url": "https://duplicate.example/jobs"},
+                {"company": "", "careers_url": "https://invalid.example/jobs"},
+                {"company": "Bad URL", "careers_url": ""},
+                "not-an-object",
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "registry.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertEqual(
+                load_registry(path),
+                [("Acme", "https://acme.example/careers")],
+            )
+
+    def test_registry_rejects_unknown_schema_and_malformed_json(self):
+        from employer_discovery import load_registry
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "registry.json"
+            path.write_text('{"schema_version": 99, "employers": []}', encoding="utf-8")
+            self.assertEqual(load_registry(path), [])
+            path.write_text("{broken", encoding="utf-8")
+            self.assertEqual(load_registry(path), [])
+
+
 if __name__ == "__main__":
     unittest.main()
