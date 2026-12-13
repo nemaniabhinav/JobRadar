@@ -1,24 +1,54 @@
 """Fail-closed discovery of ATS boards linked from official employer career pages.
 
-Employer career pages are candidate entry points, not proof by themselves.
-A board is returned only when that official page links directly to a recognized
-HTTPS ATS host. Board slugs are extracted from the link, never guessed.
+The checked-in employer registry contains candidate careers pages, not verified
+ATS mappings. A board is trusted only after its official page links directly to
+a recognized HTTPS ATS host at runtime.
 """
+import json
 from datetime import datetime, timezone
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 import requests
 
 
+REGISTRY_PATH = Path(__file__).with_name("employer_registry.json")
+
+
+def load_registry(path=REGISTRY_PATH):
+    """Load candidate employer career pages; never load pre-verified board claims."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        return []
+    entries = data.get("employers")
+    if not isinstance(entries, list):
+        return []
+
+    seeds = []
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        company = entry.get("company")
+        careers_url = entry.get("careers_url")
+        if not isinstance(company, str) or not company.strip():
+            continue
+        if not isinstance(careers_url, str) or not careers_url.strip():
+            continue
+        if company.strip().casefold() in seen:
+            continue
+        seen.add(company.strip().casefold())
+        seeds.append((company.strip(), careers_url.strip()))
+    return seeds
+
+
 # Candidate employer pages only. Their ATS provider and board slug are discovered
-# from links on the official page at runtime.
-SEEDS = [
-    ("Cloudflare", "https://www.cloudflare.com/careers/jobs/"),
-    ("Stripe", "https://stripe.com/jobs/search"),
-    ("Anthropic", "https://www.anthropic.com/careers"),
-    ("OpenAI", "https://openai.com/careers/search/"),
-]
+# from direct links on the official page at runtime; no board slug is guessed.
+SEEDS = load_registry()
 
 ATS_HOSTS = {
     "greenhouse": {"boards.greenhouse.io", "job-boards.greenhouse.io"},
@@ -43,8 +73,6 @@ class Links(HTMLParser):
         self._capture(tag, attrs)
 
     def handle_startendtag(self, tag, attrs):
-        # HTMLParser sends self-closing iframe embeds here rather than
-        # handle_starttag; these can be the only ATS link on a careers page.
         self._capture(tag, attrs)
 
 
@@ -121,9 +149,6 @@ def discover(seeds=None, http_get=requests.get):
                     continue
                 if expected_source is not None and source.casefold() != expected_source.casefold():
                     continue
-                # A single ATS board cannot silently represent two different
-                # employers. Remove ambiguous mappings and keep them rejected,
-                # even if a later candidate repeats the same board.
                 key = source.casefold()
                 if key in conflicted:
                     continue
@@ -139,6 +164,5 @@ def discover(seeds=None, http_get=requests.get):
                     "board_evidence_url": evidence,
                 }
         except (requests.RequestException, ValueError, TypeError):
-            # Fail closed: unavailable pages never create a trusted source.
             continue
     return registry
