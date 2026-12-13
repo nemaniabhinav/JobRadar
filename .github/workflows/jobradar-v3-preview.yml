@@ -1,6 +1,10 @@
 name: JobRadar V3 preview
 on:
-  # Intentionally manual only: pushing code must never run the V3 preview.
+  # Isolated branch-only validation; ordinary code pushes do not start a preview.
+  push:
+    branches: [jobradar-v2]
+    paths:
+      - '.github/workflows/jobradar-v3-preview.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,6 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preview:
+    if: github.ref == 'refs/heads/jobradar-v2'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
