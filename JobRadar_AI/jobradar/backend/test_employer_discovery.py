@@ -64,6 +64,20 @@ class EmployerDiscoveryTests(unittest.TestCase):
         self.assertIsNone(source_for_url("https://example.com/acme"))
         self.assertIsNone(source_for_url("http://jobs.lever.co/acme"))
 
+    def test_self_closing_iframe_is_discovered(self):
+        response = Mock(status_code=200)
+        response.text = '<iframe src="https://jobs.ashbyhq.com/acme-team" />'
+        result = discover(
+            [("Acme", "https://acme.example/careers")],
+            http_get=Mock(return_value=response),
+        )
+        self.assertIn("ashby:acme-team", result)
+
+    def test_ats_urls_with_credentials_or_nonstandard_ports_are_rejected(self):
+        self.assertIsNone(source_for_url("https://user@jobs.lever.co/acme"))
+        self.assertIsNone(source_for_url("https://jobs.lever.co:8443/acme"))
+        self.assertIsNone(source_for_url("https://jobs.lever.co:444/acme"))
+
 
 if __name__ == "__main__":
     unittest.main()
