@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from email.message import EmailMessage
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 import requests
 import psycopg
@@ -124,6 +124,15 @@ def norm(s):
     return re.sub(
         r"[^a-z0-9]+", " ", s.lower()
     ).strip()
+
+
+def canonical_url(url):
+    p = urlsplit(url)
+    query = urlencode(sorted((k, v) for k, v in parse_qsl(p.query)
+                             if not k.lower().startswith("utm_")
+                             and k.lower() not in ("ref", "source", "gh_src")))
+    return urlunsplit((p.scheme.lower(), p.netloc.lower(),
+                       p.path.rstrip("/"), query, ""))
 
 
 def get(url):
@@ -307,6 +316,7 @@ def scan_source(item):
         with db() as c:
 
             batch = []
+            scan_started = datetime.now(timezone.utc)
 
             for (
                 company,
@@ -328,7 +338,7 @@ def scan_source(item):
 
                 key = hashlib.sha256(
                     "|".join(
-                        map(norm, [company, title, loc])
+                        [norm(company), canonical_url(url)]
                     ).encode()
                 ).hexdigest()
 
@@ -361,6 +371,11 @@ def scan_source(item):
                         status = excluded.status,
                         posted = excluded.posted
                 """, batch)
+
+            c.execute("""
+                UPDATE jobs SET status = 'Inactive'
+                WHERE source = %s AND last_seen < %s
+            """, (name, scan_started))
 
             c.execute("""
                 INSERT INTO health(source, status)
@@ -534,6 +549,11 @@ def report(send=True):
             r for r in rows
             if posted_in_window(r, cutoff)
         ]
+
+        unique = {}
+        for r in fresh:
+            unique.setdefault(canonical_url(r["url"]), r)
+        fresh = list(unique.values())
 
         review = [
             r for r in rows
