@@ -1,6 +1,12 @@
 """V3 report: automatically discovered employer ownership plus live ATS evidence."""
 import os
 import re
+import time
+import tempfile
+from pathlib import Path
+
+import requests
+from openpyxl import load_workbook
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 from html import unescape
@@ -75,7 +81,7 @@ def verified_rows(source, employer):
             continue
         if evidence["deadline"] != "Not disclosed":
             continue
-        if re.search(r"applications? (?:are )?closed|no longer accepting applications", plain(description), re.I):
+        if re.search(r"applications? (?:are )?closed|no longer accepting applications|position (?:has been|is) filled|job (?:has expired|is no longer available)", plain(description), re.I):
             continue
         rows.append(dict(company=employer["company"], title=title, location=location, url=url,
                          source=source, posted=posted or "Not disclosed",
@@ -83,9 +89,142 @@ def verified_rows(source, employer):
     return rows
 
 
+
+# These are the two previously verified core sources. Optional boards remain
+# out of scope. Ownership must still be discovered live on every run.
+CORE_SOURCES = {"greenhouse:anthropic": "Anthropic", "ashby:openai": "OpenAI"}
+RETRYABLE = {408, 425, 429, 500, 502, 503, 504}
+CLOSED = (b"this job is no longer available", b"job posting not found",
+          b"this position has been filled", b"job is no longer accepting",
+          b"no longer accepting applications", b"applications are closed",
+          b"this job has expired")
+HEADERS = ["company", "title", "location", "eligibility", "experience",
+           "salary", "posted", "deadline", "source", "url",
+           "employer_evidence_url", "verified_at", "verification_status"]
+
+
+def discover_core():
+    for attempt in range(3):
+        found = discover()
+        if all(found.get(source, {}).get("company") == name
+               for source, name in CORE_SOURCES.items()):
+            return {source: found[source] for source in CORE_SOURCES}
+        if attempt < 2:
+            time.sleep(2 ** attempt)
+    raise RuntimeError("Core employer ownership could not be confirmed; refusing partial report")
+
+
+def vacancy_key(row):
+    """Collapse known provider aliases without conflating different vacancy IDs."""
+    source, url = row["source"], row["url"]
+    p = urlsplit(url)
+    kind, board = source.split(":", 1)
+    path = p.path.rstrip("/")
+    if kind == "greenhouse":
+        match = re.fullmatch(r"/[^/]+/jobs/([0-9]+)", path)
+    elif kind == "ashby":
+        match = re.fullmatch(r"/[^/]+/([0-9a-fA-F-]{36})(?:/application)?", path)
+    else:
+        match = re.fullmatch(r"/[^/]+/([0-9a-fA-F-]{36})(?:/apply)?", path)
+    if match:
+        return (source.casefold(), match.group(1).lower())
+    return (source.casefold(), main.canonical_url(url))
+
+
+def unique_rows(rows):
+    result = {}
+    for row in rows:
+        result.setdefault(vacancy_key(row), row)
+    return list(result.values())
+
+
+def check_application(row):
+    """Retry transient failures; distinguish closure from inconclusive verification."""
+    url = row["url"]
+    if not matches(url, row["source"]):
+        return False
+    for attempt in range(3):
+        try:
+            with requests.get(url, timeout=(5, 12), allow_redirects=False,
+                              stream=True) as response:
+                status = response.status_code
+                if status in (404, 410):
+                    return False
+                if 300 <= status < 400:
+                    return False  # redirects are not accepted or followed
+                if status in RETRYABLE:
+                    raise requests.HTTPError(f"Transient HTTP {status}")
+                if status != 200:
+                    raise RuntimeError(f"Application check inconclusive: HTTP {status}")
+                body = bytearray()
+                for chunk in response.iter_content(chunk_size=65536):
+                    body.extend(chunk)
+                    if len(body) >= 1024 * 1024:
+                        break
+                if not body:
+                    raise requests.ConnectionError("Empty application response")
+                return not any(marker in bytes(body).lower() for marker in CLOSED)
+        except (requests.Timeout, requests.ConnectionError,
+                requests.HTTPError, requests.exceptions.ChunkedEncodingError) as exc:
+            if attempt == 2:
+                raise RuntimeError("Application check retries exhausted") from exc
+            time.sleep(2 ** attempt)
+    raise RuntimeError("Application check incomplete")
+
+
+def validate_workbook(path, day, expected_count=None):
+    """Read the saved file back, enforcing the dated, verified, unique export."""
+    workbook = load_workbook(path, read_only=True, data_only=False)
+    try:
+        if workbook.sheetnames != [day.strftime("%d-%m-%Y")]:
+            raise ValueError("Expected exactly one dated worksheet")
+        rows = workbook.active.iter_rows(values_only=True)
+        if list(next(rows, ())) != HEADERS:
+            raise ValueError("Unexpected workbook headers")
+        seen = set()
+        for values in rows:
+            row = dict(zip(HEADERS, values))
+            required = ("company", "title", "location", "url", "source",
+                        "employer_evidence_url", "verified_at", "eligibility")
+            if not all(row.get(k) for k in required):
+                raise ValueError("Incomplete workbook row")
+            if row["verification_status"] != "Verified employer and open vacancy":
+                raise ValueError("Unverified workbook row")
+            if row["deadline"] != "Not disclosed" or not matches(row["url"], row["source"]):
+                raise ValueError("Unverified deadline or application URL")
+            if row["eligibility"].strip().casefold() in ("unknown", "not verified", "not disclosed"):
+                raise ValueError("Unverified eligibility")
+            if any(isinstance(value, str) and value.startswith("=") for value in values):
+                raise ValueError("Unexpected spreadsheet formula")
+            key = vacancy_key(row)
+            if key in seen:
+                raise ValueError("Duplicate workbook vacancy")
+            seen.add(key)
+        if expected_count is not None and len(seen) != expected_count:
+            raise ValueError("Workbook row count mismatch")
+        return len(seen)
+    finally:
+        workbook.close()
+
+
+def write_validated(day, accepted):
+    """Never overwrite a previously good report with a partial/invalid file."""
+    path = main.REPORTS / f"{day:%d-%m-%Y}.xlsx"
+    with tempfile.NamedTemporaryFile(dir=main.REPORTS, suffix=".xlsx", delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        main.dated_verified_workbook(day, accepted).save(temporary)
+        validate_workbook(temporary, day, len(accepted))
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return path
+
+
 def generate(registry=None):
     # Discover on every run. A missing or unconfirmed link never enters the registry.
-    registry = discover() if registry is None else registry
+    day = datetime.now(main.IST).date()
+    registry = discover_core() if registry is None else registry
     if not registry:
         raise RuntimeError("No employer-to-ATS ownership links could be confirmed; refusing report")
     candidates = []
@@ -97,20 +236,20 @@ def generate(registry=None):
             failures.append(f"{source}: {type(exc).__name__}")
     if failures:
         raise RuntimeError("Source verification incomplete: " + ", ".join(failures))
-    cap = int(os.environ.get("MAX_APPLICATION_CHECKS", "150"))
+    original_count = len(candidates)
+    candidates = unique_rows(candidates)
+    cap = int(os.environ.get("MAX_APPLICATION_CHECKS", "500"))
     if cap < 1 or len(candidates) > cap:
         raise RuntimeError("Verification capacity exceeded; refusing partial report")
     accepted = []
     with ThreadPoolExecutor(max_workers=6) as pool:
-        for row, ok in zip(candidates, pool.map(main.application_available, [r["url"] for r in candidates])):
+        for row, ok in zip(candidates, pool.map(check_application, candidates)):
             if ok:
                 row.update(verified_at=datetime.now(main.IST).isoformat(),
                            verification_status="Verified employer and open vacancy")
                 accepted.append(row)
-    day = datetime.now(main.IST).date()
-    path = main.REPORTS / f"{day:%d-%m-%Y}.xlsx"
-    main.dated_verified_workbook(day, accepted).save(path)
-    print(f"Discovered boards: {len(registry)}; candidates: {len(candidates)}; reachable: {len(accepted)}; excluded: {len(candidates)-len(accepted)}")
+    path = write_validated(day, accepted)
+    print(f"Discovered boards: {len(registry)}; candidates: {len(candidates)}; reachable: {len(accepted)}; excluded: {len(candidates)-len(accepted)}; duplicates removed: {original_count-len(candidates)}")
     return path
 
 
