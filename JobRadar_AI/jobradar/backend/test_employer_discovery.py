@@ -73,6 +73,19 @@ class EmployerDiscoveryTests(unittest.TestCase):
         )
         self.assertIn("ashby:acme-team", result)
 
+    def test_ambiguous_board_linked_by_multiple_employers_is_rejected(self):
+        response = Mock(status_code=200)
+        response.text = '<a href="https://jobs.lever.co/shared-board/123">Jobs</a>'
+        result = discover(
+            [
+                ("Acme", "https://acme.example/careers"),
+                ("Beta", "https://beta.example/careers"),
+                ("Gamma", "https://gamma.example/careers"),
+            ],
+            http_get=Mock(return_value=response),
+        )
+        self.assertEqual(result, {})
+
     def test_ats_urls_with_credentials_or_nonstandard_ports_are_rejected(self):
         self.assertIsNone(source_for_url("https://user@jobs.lever.co/acme"))
         self.assertIsNone(source_for_url("https://jobs.lever.co:8443/acme"))
