@@ -13,6 +13,13 @@ JobRadar collects public vacancies from recognized ATS feeds, verifies the emplo
 - Discovery is account-free. No job applications, LinkedIn/Unstop accounts, or manual company approvals are required.
 - The initial candidate list is deliberately small. A candidate is not confirmed unless its official page proves the ATS link.
 
+## External source integration status
+
+- LinkedIn: intentionally disabled until an authorized, supported API integration is available. JobRadar does not scrape LinkedIn pages or access member accounts. LinkedIn's API terms prohibit scraping/crawling content outside its APIs, and applicable job-data API access is restricted to approved programs.
+- Unstop: intentionally disabled until a documented public API or explicit integration permission is verified. JobRadar does not rely on undocumented website endpoints.
+- These are honest blocked statuses, not completed integrations. The automated source audit reports their readiness so they cannot silently appear as active sources.
+- Greenhouse, Lever and Ashby remain the supported public ATS feed adapters, and employer ownership must still be proven from the official careers page.
+
 ## Run locally / private VM
 
 1. Use a Linux VM with Docker Engine and Docker Compose v2.
@@ -54,9 +61,11 @@ JobRadar collects public vacancies from recognized ATS feeds, verifies the emplo
 - The deployment has no public user authentication or public-facing TLS configuration. Keep it private behind localhost/SSH until authentication, authorization, rate limiting, backups, monitoring and deployment checks are completed.
 - No job application submission or account login automation is included.
 
-## V3 verification
+## V3 verification and scheduling
 
-Pushes to `jobradar-v2` run backend tests and a frontend production build. The final report-producing preview workflow is manual-only and must not be run until the full implementation and CI review are complete. GitHub scheduled workflows execute from the repository's default branch; while this work remains only on `jobradar-v2`, the cron schedule is configured but will not become active until the branch is promoted through the project's release process. Manual dispatch is available for authorized maintainers when deployment secrets are configured.
+Pushes to `jobradar-v2` run backend tests and a frontend production build. The final report-producing preview workflow is manual-only and must not be run until the full implementation and CI review are complete. The daily workflow's cron includes an 18:00 Asia/Kolkata report run and requires `DATABASE_URL`, `RESEND_API_KEY`, and `REPORT_TO`. GitHub scheduled workflows execute from the repository's default branch; while `main` remains the default and the V3 work remains only on `jobradar-v2`, the cron schedule is configured but is not active. Manual dispatch is available only when the workflow exists on the default branch and GitHub Actions permissions allow it.
+
+The configured Resend sender is currently the Resend onboarding sender; production delivery may require a verified sender domain. Presence of repository secrets does not prove that their values are valid or that email delivery succeeded. A real delivery test is still required.
 
 ## Data safety
 
