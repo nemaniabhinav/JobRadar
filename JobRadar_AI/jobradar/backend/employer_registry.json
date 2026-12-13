@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "description": "Candidate official careers pages only. ATS boards are discovered from direct links at runtime and are not pre-verified by this file.",
+  "employers": [
+    {
+      "company": "Cloudflare",
+      "careers_url": "https://www.cloudflare.com/careers/jobs/"
+    },
+    {
+      "company": "Stripe",
+      "careers_url": "https://stripe.com/careers/search"
+    },
+    {
+      "company": "Anthropic",
+      "careers_url": "https://www.anthropic.com/careers/jobs"
+    },
+    {
+      "company": "OpenAI",
+      "careers_url": "https://openai.com/careers/search/"
+    }
+  ]
+}

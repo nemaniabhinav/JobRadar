@@ -10,11 +10,25 @@ async function proxy(req, { params }) {
 
   const backend = (
     process.env.BACKEND_URL ||
-    'https://job-radar-jade-eight.vercel.app'
+    'http://backend:8000'
   ).replace(/\/+$/, '');
 
-  const r = await fetch(`${backend}/${p}`, {
+  if (p === 'scan' && !process.env.SCAN_API_TOKEN) {
+    return new Response('Scan is not configured on this deployment', { status: 503 });
+  }
+
+  const target = new URL(`${backend}/${p}`);
+  target.search = new URL(req.url).search;
+
+  // Keep the scan credential server-side; never expose it to browser code.
+  const headers = new Headers();
+  if (p === 'scan' && req.method === 'POST' && process.env.SCAN_API_TOKEN) {
+    headers.set('Authorization', 'Bearer ' + process.env.SCAN_API_TOKEN);
+  }
+
+  const r = await fetch(target, {
     method: req.method,
+    headers,
     cache: 'no-store'
   });
 

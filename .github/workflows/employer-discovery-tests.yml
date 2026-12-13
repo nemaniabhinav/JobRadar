@@ -1,0 +1,51 @@
+name: Employer Discovery Tests
+
+on:
+  push:
+    branches:
+      - jobradar-v2
+    paths:
+      - "JobRadar_AI/jobradar/backend/employer_discovery.py"
+      - "JobRadar_AI/jobradar/backend/employer_registry.json"
+      - "JobRadar_AI/jobradar/backend/verified_report.py"
+      - "JobRadar_AI/jobradar/backend/test_employer_discovery.py"
+      - "JobRadar_AI/jobradar/backend/test_verified_report.py"
+      - "JobRadar_AI/jobradar/backend/tests/**"
+      - ".github/workflows/employer-discovery-tests.yml"
+  pull_request:
+    branches:
+      - jobradar-v2
+    paths:
+      - "JobRadar_AI/jobradar/backend/employer_discovery.py"
+      - "JobRadar_AI/jobradar/backend/employer_registry.json"
+      - "JobRadar_AI/jobradar/backend/verified_report.py"
+      - "JobRadar_AI/jobradar/backend/test_employer_discovery.py"
+      - "JobRadar_AI/jobradar/backend/test_verified_report.py"
+      - "JobRadar_AI/jobradar/backend/tests/**"
+      - ".github/workflows/employer-discovery-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  employer-discovery-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependency
+        run: python -m pip install "requests>=2.32,<3"
+      - name: Compile employer discovery and report modules
+        run: python -m py_compile employer_discovery.py verified_report.py
+      - name: Run employer discovery unit tests
+        run: python -m unittest -v test_employer_discovery
+      - name: Run expanded offline employer discovery tests
+        run: python -m unittest discover -s tests -p "test_employer_discovery.py" -v

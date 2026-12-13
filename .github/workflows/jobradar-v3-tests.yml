@@ -1,0 +1,36 @@
+name: JobRadar V3 verification
+on:
+  push:
+    branches: [jobradar-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      REPORT_DIR: /tmp/jobradar-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m py_compile main.py employer_discovery.py verified_report.py daily_report.py external_source_policy.py
+      - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install frontend dependencies
+        working-directory: JobRadar_AI/jobradar/frontend
+        run: npm install
+      - name: Build Next.js dashboard
+        working-directory: JobRadar_AI/jobradar/frontend
+        env:
+          BACKEND_URL: http://127.0.0.1:8000
+          SCAN_API_TOKEN: ci-placeholder-only
+        run: npm run build
