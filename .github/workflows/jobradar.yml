@@ -1,12 +1,7 @@
-name: JobRadar Daily Automation
+name: JobRadar Dashboard Collection
 
 on:
   workflow_dispatch:
-    inputs:
-      send_report:
-        description: 'Generate and email Excel report'
-        type: boolean
-        default: true
 
   schedule:
     - cron: '30 0 * * *'
@@ -14,7 +9,6 @@ on:
     - cron: '30 7 * * *'
     - cron: '30 10 * * *'
     - cron: '45 11 * * *' # 17:15 IST scan
-    - cron: '30 12 * * *' # 18:00 IST report
 
 permissions:
   contents: read
@@ -30,10 +24,6 @@ jobs:
 
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
-      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-      REPORT_TO: ${{ secrets.REPORT_TO }}
-
-      SEND_REPORT: ${{ (github.event_name == 'workflow_dispatch' && inputs.send_report) || github.event.schedule == '30 12 * * *' }}
 
       MIN_SOURCE_SUCCESS: '0.80'
 
@@ -59,9 +49,6 @@ jobs:
           import os
 
           required = ["DATABASE_URL"]
-
-          if os.getenv("SEND_REPORT") == "true":
-              required += ["RESEND_API_KEY", "REPORT_TO"]
 
           missing = [
               name for name in required
@@ -136,131 +123,8 @@ jobs:
                   "No verified ATS boards or source health below threshold"
               )
 
-          if os.getenv("SEND_REPORT") == "true":
-              print("Generating Excel report")
-              main.report(send=False)
-          else:
-              print("Scan completed. No email scheduled.")
+          print("Scan completed. V3 daily workflow owns report delivery.")
 
-          PY
-
-      - name: Validate Excel report
-        if: env.SEND_REPORT == 'true'
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          from datetime import datetime
-          from zoneinfo import ZoneInfo
-          from openpyxl import load_workbook
-
-          day = datetime.now(
-              ZoneInfo("Asia/Kolkata")
-          ).date()
-
-          report = Path(
-              f"/reports/JobRadar_{day}.xlsx"
-          )
-
-          if not report.is_file():
-              raise RuntimeError("Excel report not found")
-
-          workbook = load_workbook(
-              report,
-              read_only=True
-          )
-
-          print("========== REPORT SUMMARY ==========")
-
-          for sheet in workbook.worksheets:
-              print(
-                  f"{sheet.title}: "
-                  f"{max(sheet.max_row - 1, 0)} data rows"
-              )
-
-          workbook.close()
-
-          print(f"Report size: {report.stat().st_size} bytes")
-          print("Excel validation passed")
-          PY
-
-      - name: Upload Excel report
-        if: env.SEND_REPORT == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: JobRadar-Excel
-          path: /reports/*.xlsx
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Send daily email using Resend
-        if: env.SEND_REPORT == 'true'
-        run: |
-          python - <<'PY'
-          import os
-          import base64
-          import requests
-
-          from pathlib import Path
-          from datetime import datetime
-          from zoneinfo import ZoneInfo
-
-          key = os.getenv("RESEND_API_KEY")
-          recipient = os.getenv("REPORT_TO")
-
-          if not key or not recipient:
-              raise RuntimeError("Missing email configuration")
-
-          day = datetime.now(
-              ZoneInfo("Asia/Kolkata")
-          ).date()
-
-          report = Path(
-              f"/reports/JobRadar_{day}.xlsx"
-          )
-
-          if not report.exists():
-              raise RuntimeError("Excel report not found")
-
-          payload = {
-              "from": "JobRadar AI <onboarding@resend.dev>",
-              "to": [recipient],
-              "subject": f"JobRadar AI - Daily Opportunities - {day}",
-              "html": """
-              <h1>JobRadar AI</h1>
-              <h2>Daily Opportunity Report</h2>
-              <p>Your latest job and internship report is ready.</p>
-              <p>Explore the attached Excel workbook.</p>
-              <p>Check the verification status, source health,
-              location and eligibility before applying.</p>
-              <p><a href="https://job-radar-1jl6.vercel.app/">
-              Open JobRadar Dashboard</a></p>
-              <p>Discover opportunities. Stay ahead.</p>
-              """,
-              "attachments": [
-                  {
-                      "filename": report.name,
-                      "content": base64.b64encode(
-                          report.read_bytes()
-                      ).decode("ascii")
-                  }
-              ]
-          }
-
-          response = requests.post(
-              "https://api.resend.com/emails",
-              headers={
-                  "Authorization": f"Bearer {key}",
-                  "Content-Type": "application/json",
-                  "Idempotency-Key": f"jobradar-{day}-{os.getenv('GITHUB_RUN_ID')}"
-              },
-              json=payload,
-              timeout=60
-          )
-
-          response.raise_for_status()
-
-          print("Email successfully submitted to Resend")
-          print("Email ID:", response.json().get("id"))
           PY
 
       - name: Workflow summary
@@ -268,5 +132,4 @@ jobs:
         run: |
           echo "## JobRadar AI Automation" >> "$GITHUB_STEP_SUMMARY"
           echo "- Branch: $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Report enabled: $SEND_REPORT" >> "$GITHUB_STEP_SUMMARY"
           echo "- Job status: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
