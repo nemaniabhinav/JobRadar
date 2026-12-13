@@ -30,6 +30,8 @@ from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
+from employer_discovery import discover, matches
+
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -172,134 +174,77 @@ def get(url):
 # JOB SOURCES
 
 def sources():
-    seen = set()
-    for kind, env in [
-        ("greenhouse", "GREENHOUSE_BOARDS"),
-        ("lever", "LEVER_BOARDS"),
-        ("ashby", "ASHBY_BOARDS")
-    ]:
-        for board in filter(
-            None, os.getenv(env, "").split(",")
-        ):
-            board = board.strip()
-            if board and (kind, board) not in seen:
-                seen.add((kind, board))
-                yield kind, board
+    """Discover employer-owned ATS boards from official careers pages only.
 
-    for config in json.loads(
-        os.getenv("SELENIUM_SOURCES", "[]")
-    ):
-        yield "selenium", config
+    Environment board lists and arbitrary scraper configuration are deliberately
+    not trusted as employer evidence. A source enters collection only when the
+    official employer careers page links to the exact recognized ATS board.
+    """
+    for source, evidence in discover().items():
+        try:
+            kind, board = source.split(":", 1)
+        except ValueError:
+            continue
+        if not matches(evidence.get("board_evidence_url", ""), source):
+            continue
+        yield kind, {
+            "board": board,
+            "company": evidence["company"],
+            "official_careers_url": evidence["official_careers_url"],
+            "board_evidence_url": evidence["board_evidence_url"],
+            "reviewed_at": evidence["reviewed_at"],
+        }
 
 
 # JOB COLLECTION
 
-def collect(kind, b):
+def collect(kind, config):
+    """Collect only listings whose URL belongs to the proven employer board."""
+    board = config["board"]
+    company = config["company"]
+    source = f"{kind}:{board}"
 
     if kind == "greenhouse":
-
-        url = (
-            f"https://boards-api.greenhouse.io"
-            f"/v1/boards/{b}/jobs"
-        )
-
-        for j in get(url)["jobs"]:
+        data = get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs")
+        jobs = data.get("jobs", [])
+        for job in jobs:
+            url = job.get("absolute_url", "")
+            if not matches(url, source):
+                continue
             yield (
-                b,
-                j["title"],
-                j["location"]["name"],
-                j["absolute_url"],
-                j.get("first_published") or "",
+                company, job.get("title", ""),
+                (job.get("location") or {}).get("name", ""),
+                url, job.get("first_published") or "",
                 "Listed in official feed"
             )
 
     elif kind == "lever":
-
-        url = (
-            f"https://api.lever.co/v0/postings/"
-            f"{b}?mode=json"
-        )
-
-        for j in get(url):
+        jobs = get(f"https://api.lever.co/v0/postings/{board}?mode=json")
+        for job in jobs:
+            url = job.get("hostedUrl", "")
+            if not matches(url, source):
+                continue
             yield (
-                b,
-                j["text"],
-                j.get("categories", {}).get(
-                    "location", ""
-                ),
-                j["hostedUrl"],
-                "",
-                "Listed in official feed"
+                company, job.get("text", ""),
+                (job.get("categories") or {}).get("location", ""),
+                url, "", "Listed in official feed"
             )
 
     elif kind == "ashby":
-
-        url = (
-            f"https://api.ashbyhq.com/"
-            f"posting-api/job-board/{b}"
-        )
-
-        for j in get(url)["jobs"]:
+        data = get(f"https://api.ashbyhq.com/posting-api/job-board/{board}")
+        for job in data.get("jobs", []):
+            url = job.get("jobUrl", "")
+            if not matches(url, source):
+                continue
             yield (
-                b,
-                j["title"],
-                j.get("location", ""),
-                j["jobUrl"],
-                j.get("publishedAt", ""),
+                company, job.get("title", ""),
+                job.get("location", ""), url,
+                job.get("publishedAt", ""),
                 "Listed in official feed"
             )
 
     else:
-
-        if not b.get("permission_confirmed"):
-            raise ValueError("Permission required")
-
-        opts = webdriver.ChromeOptions()
-
-        opts.binary_location = "/usr/bin/chromium"
-
-        opts.add_argument("--headless=new")
-        opts.add_argument("--no-sandbox")
-        opts.add_argument("--disable-dev-shm-usage")
-
-        driver = webdriver.Chrome(
-            service=Service("/usr/bin/chromedriver"),
-            options=opts
-        )
-
-        try:
-            driver.set_page_load_timeout(35)
-            driver.get(b["url"])
-
-            WebDriverWait(driver, 15).until(
-                lambda d: d.find_elements(
-                    By.CSS_SELECTOR, b["card"]
-                )
-            )
-
-            for card in driver.find_elements(
-                By.CSS_SELECTOR, b["card"]
-            ):
-
-                link = card.find_element(
-                    By.CSS_SELECTOR, b["link"]
-                ).get_attribute("href")
-
-                yield (
-                    b["company"],
-                    card.find_element(
-                        By.CSS_SELECTOR, b["title"]
-                    ).text,
-                    card.find_element(
-                        By.CSS_SELECTOR, b["location"]
-                    ).text,
-                    link,
-                    "",
-                    "Needs review"
-                )
-
-        finally:
-            driver.quit()
+        raise ValueError("Unsupported or unverified source type")
 
 
 # SCAN INDIVIDUAL SOURCE
@@ -308,9 +253,7 @@ def scan_source(item):
 
     kind, b = item
 
-    name = kind + ":" + (
-        b if isinstance(b, str) else b["company"]
-    )
+    name = kind + ":" + b["board"]
 
     try:
 
