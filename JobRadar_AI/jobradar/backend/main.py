@@ -1,4 +1,3 @@
-
 import os
 import json
 import hashlib
@@ -511,21 +510,46 @@ def internship_title(title):
     return bool(re.search(r"\b(?:intern|internship|internships|trainee|apprentice)\b", title or "", re.I))
 
 
+INDIA_LOCATION = re.compile(
+    r"\b(?:india|bengaluru|bangalore|hyderabad|chennai|pune|mumbai|"
+    r"new delhi|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|"
+    r"kochi|cochin|thiruvananthapuram|trivandrum|coimbatore|"
+    r"vijayawada|visakhapatnam|vizag|bhubaneswar|indore|jaipur|"
+    r"mysuru|mysore|chandigarh|lucknow|andhra pradesh|telangana|"
+    r"karnataka|tamil nadu|maharashtra|kerala|gujarat|odisha)\b", re.I
+)
+
+TECH_MATCH = re.compile(
+    r"\b(?:ai|ml|dl|llm|nlp|genai|sde|devops|software|developer|"
+    r"frontend|backend|full.stack|computer vision|machine learning|"
+    r"deep learning|artificial intelligence|data science|data scientist|"
+    r"data engineer|data analyst|cloud|cybersecurity|security engineer|"
+    r"platform engineer|qa|automation|site reliability|computer science)\b", re.I
+)
+
+
 def personal_match(r):
-    # Location evidence only; never infer worldwide remote eligibility.
     location = r.get("location") or ""
     title = r.get("title") or ""
-    india = bool(re.search(r"\bindia\b", location, re.I))
+    restricted = bool(re.search(
+        r"\b(?:excluding|except|outside|not in|non.india)\b", location, re.I
+    ))
+    india = bool(INDIA_LOCATION.search(location)) and not restricted
     remote = bool(re.search(r"\bremote\b", location, re.I))
-    restricted = bool(re.search(r"\b(?:excluding|except|outside|not in)\b", location, re.I))
-    senior = bool(re.search(r"\b(?:senior|staff|principal|director|manager|lead|head|sr)\b", title, re.I))
-    early = internship_title(title) or bool(re.search(r"\b(?:junior|graduate|entry.level|fresher|new grad)\b", title, re.I))
-    relevant = bool(TECH.search(title))
-    eligibility = "India listed in location" if india and not restricted else "Not confirmed"
-    score = (40 if india and not restricted else 0) + (35 if early else 0) + (25 if relevant else 0)
+    senior = bool(re.search(
+        r"\b(?:senior|staff|principal|director|manager|lead|head|sr|architect)\b",
+        title, re.I
+    ))
+    early = internship_title(title) or bool(re.search(
+        r"\b(?:junior|graduate|entry.level|fresher|new grad|early.career)\b",
+        title, re.I
+    ))
+    relevant = bool(TECH_MATCH.search(title))
+    eligibility = "India listed in location" if india else "Not confirmed"
+    score = 40 * india + 35 * early + 25 * relevant
     return dict(r, india_eligibility=eligibility, match_score=score,
-                personal_match=india and not restricted and early and relevant and not senior,
-                remote_india_candidate=india and remote and not restricted)
+                personal_match=india and early and relevant and not senior,
+                remote_india_candidate=india and remote)
 
 
 def posted_in_window(r, cutoff):
@@ -898,7 +922,7 @@ def report(send=True):
             ("Application checks unsuccessful", len(needs_review)),
             ("Recently healthy sources", len(healthy)),
             ("Employer ownership", "Independent verification pending"),
-            ("Eligibility", "Location and title evidence only"),
+            ("Eligibility", "India country/city/state and title evidence only; confirm requirements with employer"),
         ]
 
         sheet(
