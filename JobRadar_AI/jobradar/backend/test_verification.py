@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, call
 
 os.environ["REPORT_DIR"] = tempfile.mkdtemp()
 import main
@@ -68,6 +68,31 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(rows[0][0], "lever")
         self.assertEqual(rows[0][1]["company"], "Acme")
         self.assertEqual(rows[0][1]["board"], "acme")
+
+    @patch("main.db")
+    @patch("main.collect")
+    def test_empty_usable_batch_does_not_mark_existing_jobs_inactive(
+        self, collect, db
+    ):
+        connection = MagicMock()
+        db.return_value.__enter__.return_value = connection
+        collect.return_value = [
+            ("Acme", "", "India", "https://jobs.lever.co/acme/123",
+             "", "Listed in official feed")
+        ]
+
+        main.scan_source(("lever", {
+            "board": "acme",
+            "company": "Acme"
+        }))
+
+        statements = [
+            call.args[0] for call in connection.execute.call_args_list
+        ]
+        self.assertTrue(any("existing jobs retained" in statement
+                            for statement in statements))
+        self.assertFalse(any("UPDATE jobs SET status = 'Inactive'" in statement
+                             for statement in statements))
 
     @patch("main.get")
     def test_collect_rejects_listing_from_another_ats_board(self, get):
