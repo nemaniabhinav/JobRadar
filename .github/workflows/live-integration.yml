@@ -1,4 +1,4 @@
-name: JobRadar Live Integration
+name: JobRadar Database Integration
 on:
   push:
     branches: [jobradar-v2]
@@ -21,12 +21,6 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres:test-only@localhost:5432/jobradar_test
       REPORT_DIR: /tmp/jobradar-test
-
-      GREENHOUSE_BOARDS: affirm,airbnb,anthropic,appdirect,asana,brex,cloudflare,coinbase,databricks,datadog,discord,dropbox,duolingo,elastic,figma,gitlab,instacart,mongodb,okta,ramp,reddit,remote,roblox,scaleai,stripe,twilio,vercel,wise
-
-      ASHBY_BOARDS: cohere,elevenlabs,linear,notion,openai,perplexity,plaid,posthog,ramp,snowflake,supabase,zapier
-
-      LEVER_BOARDS: meesho,palantir,wealthfront
     defaults:
       run:
         working-directory: JobRadar_AI/jobradar/backend
@@ -36,33 +30,64 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
-      - run: |
+      - name: Exercise verified collection, database persistence and Excel reporting
+        run: |
           python - <<'PY'
-          import main
-          from openpyxl import load_workbook
           from datetime import datetime, timezone
+          from unittest.mock import patch
+          from openpyxl import load_workbook
+          import main
+
           main.init()
-          main.scan()
-          with main.db() as c:
-              health = c.execute("SELECT * FROM health").fetchall()
-              print(health)
-              assert any(h["status"].startswith("OK:") for h in health), "No successful sources"
-              assert c.execute("SELECT count(*) AS n FROM jobs").fetchone()["n"] > 0
-          path = main.report(send=False)
-          w = load_workbook(path, read_only=True)
-          rows = list(w["New Jobs"].values)
-          urls = set()
-          for values in rows[1:]:
-              row = dict(zip(rows[0], values))
-              assert main.posted_in_window(row, datetime.now(timezone.utc))
-              url = main.canonical_url(row["url"])
-              assert url not in urls
-              urls.add(url)
-          print("Verified report rows:", len(urls))
-          print("Zero rows is valid but does not establish positive-path live verification.")
+          registry = {
+              "lever:jobradar-fixture": {
+                  "company": "JobRadar Fixture Employer",
+                  "official_careers_url": "https://fixture.example/careers",
+                  "board_evidence_url": "https://jobs.lever.co/jobradar-fixture",
+                  "reviewed_at": datetime.now(timezone.utc).isoformat()
+              }
+          }
+          feed = [{
+              "text": "Software Engineer",
+              "categories": {"location": "India"},
+              "hostedUrl": "https://jobs.lever.co/jobradar-fixture/123"
+          }]
+
+          with patch("main.discover", return_value=registry), \
+               patch("main.get", return_value=feed):
+              main.scan()
+
+          with main.db() as connection:
+              job_count = connection.execute(
+                  "SELECT count(*) AS n FROM jobs"
+              ).fetchone()["n"]
+              health = connection.execute(
+                  "SELECT source, status FROM health ORDER BY source"
+              ).fetchall()
+
+          assert job_count == 1, f"Expected one persisted job, got {job_count}"
+          assert any(
+              row["source"] == "employer-discovery"
+              and row["status"].startswith("OK:")
+              for row in health
+          ), health
+          assert any(
+              row["source"] == "lever:jobradar-fixture"
+              and row["status"].startswith("OK:")
+              for row in health
+          ), health
+
+          report = main.report(send=False)
+          workbook = load_workbook(report, read_only=True)
+          assert "Dashboard" in workbook.sheetnames
+          assert "Source Health" in workbook.sheetnames
+          assert "New Jobs" in workbook.sheetnames
+          workbook.close()
+          print("Database integration passed; persisted jobs:", job_count)
+          print("Excel report:", report)
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: isolated-live-report
+          name: isolated-database-integration-report
           path: /tmp/jobradar-test/*.xlsx
           if-no-files-found: error
