@@ -2,7 +2,17 @@ name: JobRadar Daily Automation
 
 on:
   workflow_dispatch:
+    inputs:
+      send_report:
+        description: 'Generate and email Excel report'
+        type: boolean
+        default: true
+
   schedule:
+    - cron: '30 0 * * *'
+    - cron: '30 4 * * *'
+    - cron: '30 7 * * *'
+    - cron: '30 10 * * *'
     - cron: '0 12 * * *'
 
 permissions:
@@ -15,12 +25,16 @@ concurrency:
 jobs:
   scrape:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
 
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
       REPORT_TO: ${{ secrets.REPORT_TO }}
+
+      SEND_REPORT: ${{ (github.event_name == 'workflow_dispatch' && inputs.send_report) || github.event.schedule == '0 12 * * *' }}
+
+      MIN_SOURCE_SUCCESS: '0.80'
 
       GREENHOUSE_BOARDS: affirm,airbnb,anthropic,appdirect,asana,brex,cloudflare,coinbase,databricks,datadog,discord,dropbox,duolingo,elastic,figma,gitlab,groww,inmobi,instacart,mongodb,observeai,okta,ramp,reddit,remote,roblox,rubrik,scaleai,slice,stripe,twilio,vercel,wise
 
@@ -33,51 +47,165 @@ jobs:
         working-directory: JobRadar_AI/jobradar/backend
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Scrape jobs and generate Excel
+      - name: Validate configuration
+        run: |
+          python - <<'PY'
+          import os
+
+          required = ["DATABASE_URL"]
+
+          if os.getenv("SEND_REPORT") == "true":
+              required += ["RESEND_API_KEY", "REPORT_TO"]
+
+          missing = [
+              name for name in required
+              if not os.getenv(name)
+          ]
+
+          if missing:
+              raise RuntimeError(
+                  "Missing configuration: " + ", ".join(missing)
+              )
+
+          print("Configuration validation passed")
+          PY
+
+      - name: Scan and verify job sources
         run: |
           sudo mkdir -p /reports
           sudo chown "$(id -u):$(id -g)" /reports
 
           python - <<'PY'
+          import os
           import main
+          from datetime import datetime, timezone
 
           main.init()
+
+          started = datetime.now(timezone.utc)
+
+          print("Starting JobRadar collection")
+
           main.scan()
+
+          expected = sum(
+              len(set(
+                  x.strip()
+                  for x in os.getenv(name, "").split(",")
+                  if x.strip()
+              ))
+              for name in (
+                  "GREENHOUSE_BOARDS",
+                  "LEVER_BOARDS",
+                  "ASHBY_BOARDS"
+              )
+          )
 
           with main.db() as c:
               health = c.execute(
-                  "SELECT * FROM health WHERE checked > now()-interval '25 minutes'"
+                  "SELECT * FROM health WHERE checked >= %s",
+                  (started,)
               ).fetchall()
 
-              if not any(
-                  r["status"].startswith("OK:") for r in health
-              ):
-                  raise RuntimeError("No successful recent sources")
+          successful = [
+              r for r in health
+              if str(r["status"]).startswith("OK:")
+          ]
 
-              for row in health:
-                  print(row)
+          failed = [
+              r for r in health
+              if not str(r["status"]).startswith("OK:")
+          ]
 
-          main.report(send=False)
+          ratio = len(successful) / max(expected, 1)
+
+          print("========== SOURCE HEALTH ==========")
+          print(f"Configured feeds: {expected}")
+          print(f"Successful sources: {len(successful)}")
+          print(f"Failed sources: {len(failed)}")
+          print(f"Success ratio: {ratio:.1%}")
+
+          for row in health:
+              print(row)
+
+          minimum = float(
+              os.getenv("MIN_SOURCE_SUCCESS", "0.80")
+          )
+
+          if not successful or ratio < minimum:
+              raise RuntimeError(
+                  "Source health below required threshold"
+              )
+
+          if os.getenv("SEND_REPORT") == "true":
+              print("Generating Excel report")
+              main.report(send=False)
+          else:
+              print("Scan completed. No email scheduled.")
+
+          PY
+
+      - name: Validate Excel report
+        if: env.SEND_REPORT == 'true'
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from openpyxl import load_workbook
+
+          day = datetime.now(
+              ZoneInfo("Asia/Kolkata")
+          ).date()
+
+          report = Path(
+              f"/reports/JobRadar_{day}.xlsx"
+          )
+
+          if not report.is_file():
+              raise RuntimeError("Excel report not found")
+
+          workbook = load_workbook(
+              report,
+              read_only=True
+          )
+
+          print("========== REPORT SUMMARY ==========")
+
+          for sheet in workbook.worksheets:
+              print(
+                  f"{sheet.title}: "
+                  f"{max(sheet.max_row - 1, 0)} data rows"
+              )
+
+          workbook.close()
+
+          print(f"Report size: {report.stat().st_size} bytes")
+          print("Excel validation passed")
           PY
 
       - name: Upload Excel report
+        if: env.SEND_REPORT == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: JobRadar-Excel
           path: /reports/*.xlsx
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
 
       - name: Send daily email using Resend
+        if: env.SEND_REPORT == 'true'
         run: |
           python - <<'PY'
           import os
@@ -92,9 +220,7 @@ jobs:
           recipient = os.getenv("REPORT_TO")
 
           if not key or not recipient:
-              raise RuntimeError(
-                  "Missing RESEND_API_KEY or REPORT_TO"
-              )
+              raise RuntimeError("Missing email configuration")
 
           day = datetime.now(
               ZoneInfo("Asia/Kolkata")
@@ -113,10 +239,13 @@ jobs:
               "subject": f"JobRadar AI - Daily Opportunities - {day}",
               "html": """
               <h1>JobRadar AI</h1>
-              <p>Your daily job and internship report is ready.</p>
-              <p>Download the attached Excel report to explore opportunities.</p>
-              <p>Review the source health and verification summary in the workbook.</p>
-              <p><a href="https://job-radar-1jl6.vercel.app/">Open JobRadar Dashboard</a></p>
+              <h2>Daily Opportunity Report</h2>
+              <p>Your latest job and internship report is ready.</p>
+              <p>Explore the attached Excel workbook.</p>
+              <p>Check the verification status, source health,
+              location and eligibility before applying.</p>
+              <p><a href="https://job-radar-1jl6.vercel.app/">
+              Open JobRadar Dashboard</a></p>
               <p>Discover opportunities. Stay ahead.</p>
               """,
               "attachments": [
@@ -133,7 +262,8 @@ jobs:
               "https://api.resend.com/emails",
               headers={
                   "Authorization": f"Bearer {key}",
-                  "Content-Type": "application/json"
+                  "Content-Type": "application/json",
+                  "Idempotency-Key": f"jobradar-{day}-{os.getenv('GITHUB_RUN_ID')}"
               },
               json=payload,
               timeout=60
@@ -142,4 +272,13 @@ jobs:
           response.raise_for_status()
 
           print("Email successfully submitted to Resend")
+          print("Email ID:", response.json().get("id"))
           PY
+
+      - name: Workflow summary
+        if: always()
+        run: |
+          echo "## JobRadar AI Automation" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Branch: $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Report enabled: $SEND_REPORT" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Job status: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
