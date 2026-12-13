@@ -56,7 +56,7 @@ JobRadar collects public vacancies from recognized ATS feeds, verifies the emplo
 
 ## V3 verification
 
-Pushes to `jobradar-v2` run backend tests and a frontend production build. The final report-producing preview workflow is manual-only and must not be run until the full implementation and CI review are complete.
+Pushes to `jobradar-v2` run backend tests and a frontend production build. The final report-producing preview workflow is manual-only and must not be run until the full implementation and CI review are complete. GitHub scheduled workflows execute from the repository's default branch; while this work remains only on `jobradar-v2`, the cron schedule is configured but will not become active until the branch is promoted through the project's release process. Manual dispatch is available for authorized maintainers when deployment secrets are configured.
 
 ## Data safety
 
