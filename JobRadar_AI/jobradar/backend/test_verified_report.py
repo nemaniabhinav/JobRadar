@@ -29,5 +29,22 @@ class EvidenceTests(unittest.TestCase):
         with patch.object(v, "board_records", return_value=records):
             self.assertEqual(v.verified_rows("lever:example", employer), [])
 
+    def test_official_careers_url_rejects_credentials_and_unsafe_ports(self):
+        base = dict(company="Example",
+                    reviewed_at=datetime.now(v.main.IST).isoformat(),
+                    board_evidence_url="https://jobs.lever.co/example")
+        for url in ("http://example.com/careers",
+                    "https://user@example.com/careers",
+                    "https://example.com:8443/careers",
+                    "https:///careers"):
+            with self.subTest(url=url):
+                employer = dict(base, official_careers_url=url)
+                with self.assertRaises(ValueError):
+                    v.verified_rows("lever:example", employer)
+
+    def test_incomplete_employer_evidence_is_rejected(self):
+        with self.assertRaises(ValueError):
+            v.verified_rows("lever:example", None)
+
 if __name__ == "__main__":
     unittest.main()
