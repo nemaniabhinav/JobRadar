@@ -45,14 +45,23 @@ def board_records(source):
 def verified_rows(source, employer):
     # The official page must itself link to this exact ATS board.
     required = ("company", "official_careers_url", "reviewed_at", "board_evidence_url")
-    if not all(employer.get(key) for key in required):
+    if not isinstance(employer, dict) or not all(
+        isinstance(employer.get(key), str) and employer[key].strip()
+        for key in required
+    ):
         raise ValueError("Incomplete automatic employer evidence")
+    try:
+        official = urlsplit(employer["official_careers_url"])
+        if (official.scheme.lower() != "https" or not official.hostname
+                or official.username or official.password
+                or official.port not in (None, 443)):
+            raise ValueError("Invalid official careers URL")
+    except ValueError as exc:
+        raise ValueError("Invalid official careers URL") from exc
     reviewed = datetime.fromisoformat(employer["reviewed_at"])
     now = datetime.now(main.IST)
     if reviewed.tzinfo is None or not now - timedelta(days=90) <= reviewed <= now:
         raise ValueError("Employer evidence expired")
-    if urlsplit(employer["official_careers_url"]).scheme != "https":
-        raise ValueError("Invalid official careers URL")
     if not matches(employer["board_evidence_url"], source):
         raise ValueError("Official page does not prove this ATS board")
     rows = []
