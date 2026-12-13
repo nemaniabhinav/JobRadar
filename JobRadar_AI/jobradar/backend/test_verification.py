@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch, MagicMock, call
+from unittest.mock import patch, MagicMock
 
 os.environ["REPORT_DIR"] = tempfile.mkdtemp()
 import main
@@ -86,13 +86,17 @@ class VerificationTests(unittest.TestCase):
             "company": "Acme"
         }))
 
-        statements = [
-            call.args[0] for call in connection.execute.call_args_list
-        ]
-        self.assertTrue(any("existing jobs retained" in statement
-                            for statement in statements))
-        self.assertFalse(any("UPDATE jobs SET status = 'Inactive'" in statement
-                             for statement in statements))
+        executed = connection.execute.call_args_list
+        statements = [entry.args[0] for entry in executed]
+        parameters = [entry.args[1] for entry in executed if len(entry.args) > 1]
+        self.assertTrue(any(
+            "existing jobs retained" in str(values)
+            for values in parameters
+        ))
+        self.assertFalse(any(
+            "UPDATE jobs SET status = 'Inactive'" in statement
+            for statement in statements
+        ))
 
     @patch("main.get")
     def test_collect_rejects_listing_from_another_ats_board(self, get):
