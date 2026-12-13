@@ -1,0 +1,54 @@
+name: JobRadar Daily 6 PM IST Report
+
+on:
+  schedule:
+    # 18:00 Asia/Kolkata = 12:30 UTC
+    - cron: "30 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jobradar-daily-report
+  cancel-in-progress: false
+
+jobs:
+  daily-report:
+    # Scheduled workflows run only from the repository's default branch.
+    # Keep this workflow on jobradar-v2 until V3 is approved for promotion.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      REPORT_TO: ${{ secrets.REPORT_TO }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Validate required configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in DATABASE_URL SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASSWORD REPORT_TO; do
+            if [[ -z "${!key:-}" ]]; then
+              echo "::error::Missing required GitHub Actions secret/configuration: ${key}"
+              exit 1
+            fi
+          done
+      - name: Scan verified public employer boards and send report
+        run: |
+          python -c "import main; main.init(); main.scan(); main.report(send=True)"
