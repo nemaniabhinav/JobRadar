@@ -545,9 +545,14 @@ def report(send=True):
             "status"
         ]
 
+        healthy = {h["source"]: h["checked"] for h in health_rows
+                   if h["status"].startswith("OK:") and
+                   h["checked"] >= cutoff - timedelta(minutes=30)}
         fresh = [
             r for r in rows
             if posted_in_window(r, cutoff)
+            and r["source"] in healthy
+            and r["last_seen"] >= cutoff - timedelta(minutes=30)
         ]
 
         unique = {}
@@ -555,17 +560,15 @@ def report(send=True):
             unique.setdefault(canonical_url(r["url"]), r)
         fresh = list(unique.values())
 
-        review = [
-            r for r in rows
-            if not posted_in_window(r, cutoff)
-        ]
+        accepted = {r["id"] for r in fresh}
+        review = [r for r in rows if r["id"] not in accepted]
 
         sheet(
             w, "New Jobs", fresh, cols
         )
 
         sheet(
-            w, "Rejection Summary", [{"status": "Excluded: missing or out-of-window publication evidence", "count": len(review)}], ["status", "count"]
+            w, "Rejection Summary", [{"status": "Excluded: freshness, source health, active status or duplicate checks", "count": len(review)}], ["status", "count"]
         )
 
         sheet(
