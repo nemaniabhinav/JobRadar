@@ -13,7 +13,8 @@ on:
     - cron: '30 4 * * *'
     - cron: '30 7 * * *'
     - cron: '30 10 * * *'
-    - cron: '0 12 * * *'
+    - cron: '45 11 * * *' # 17:15 IST scan
+    - cron: '30 12 * * *' # 18:00 IST report
 
 permissions:
   contents: read
@@ -32,15 +33,9 @@ jobs:
       RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
       REPORT_TO: ${{ secrets.REPORT_TO }}
 
-      SEND_REPORT: ${{ (github.event_name == 'workflow_dispatch' && inputs.send_report) || github.event.schedule == '0 12 * * *' }}
+      SEND_REPORT: ${{ (github.event_name == 'workflow_dispatch' && inputs.send_report) || github.event.schedule == '30 12 * * *' }}
 
       MIN_SOURCE_SUCCESS: '0.80'
-
-      GREENHOUSE_BOARDS: affirm,airbnb,anthropic,appdirect,asana,brex,cloudflare,coinbase,databricks,datadog,discord,dropbox,duolingo,elastic,figma,gitlab,groww,inmobi,instacart,mongodb,observeai,okta,ramp,reddit,remote,roblox,rubrik,scaleai,slice,stripe,twilio,vercel,wise
-
-      LEVER_BOARDS: cred,meesho,palantir,paytm,wealthfront
-
-      ASHBY_BOARDS: cohere,elevenlabs,linear,notion,openai,perplexity,plaid,posthog,ramp,snowflake,supabase,tekion,zapier
 
     defaults:
       run:
@@ -99,53 +94,46 @@ jobs:
 
           main.scan()
 
-          expected = sum(
-              len(set(
-                  x.strip()
-                  for x in os.getenv(name, "").split(",")
-                  if x.strip()
-              ))
-              for name in (
-                  "GREENHOUSE_BOARDS",
-                  "LEVER_BOARDS",
-                  "ASHBY_BOARDS"
-              )
-          )
-
           with main.db() as c:
               health = c.execute(
                   "SELECT * FROM health WHERE checked >= %s",
                   (started,)
               ).fetchall()
 
+          board_sources = [
+              row for row in health
+              if row["source"].startswith(
+                  ("greenhouse:", "lever:", "ashby:")
+              )
+          ]
           successful = [
-              r for r in health
-              if str(r["status"]).startswith("OK:")
+              row for row in board_sources
+              if str(row["status"]).startswith("OK:")
           ]
-
           failed = [
-              r for r in health
-              if not str(r["status"]).startswith("OK:")
+              row for row in board_sources
+              if not str(row["status"]).startswith("OK:")
           ]
-
-          ratio = len(successful) / max(expected, 1)
+          discovery = next(
+              (row for row in health
+               if row["source"] == "employer-discovery"),
+              None
+          )
 
           print("========== SOURCE HEALTH ==========")
-          print(f"Configured feeds: {expected}")
-          print(f"Successful sources: {len(successful)}")
-          print(f"Failed sources: {len(failed)}")
-          print(f"Success ratio: {ratio:.1%}")
+          print("Employer discovery:", discovery)
+          print(f"Automatically verified boards: {len(board_sources)}")
+          print(f"Successful boards: {len(successful)}")
+          print(f"Failed boards: {len(failed)}")
 
           for row in health:
               print(row)
 
-          minimum = float(
-              os.getenv("MIN_SOURCE_SUCCESS", "0.80")
-          )
-
-          if not successful or ratio < minimum:
+          minimum = float(os.getenv("MIN_SOURCE_SUCCESS", "0.80"))
+          ratio = len(successful) / max(len(board_sources), 1)
+          if not board_sources or ratio < minimum:
               raise RuntimeError(
-                  "Source health below required threshold"
+                  "No verified ATS boards or source health below threshold"
               )
 
           if os.getenv("SEND_REPORT") == "true":
