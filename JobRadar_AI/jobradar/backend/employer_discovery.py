@@ -1,7 +1,8 @@
 """Fail-closed discovery of ATS boards linked from official employer career pages.
 
-Seed entries are candidates only. A board is returned only when the official
-career page contains a direct HTTPS link to the exact configured ATS board.
+Employer career pages are candidate entry points, not proof by themselves.
+A board is returned only when that official page links directly to a recognized
+HTTPS ATS host. Board slugs are extracted from the link, never guessed.
 """
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -10,11 +11,13 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 
+# Candidate employer pages only. Their ATS provider and board slug are discovered
+# from links on the official page at runtime.
 SEEDS = [
-    ("Cloudflare", "https://www.cloudflare.com/careers/jobs/", "greenhouse:cloudflare"),
-    ("Stripe", "https://stripe.com/jobs/search", "greenhouse:stripe"),
-    ("Anthropic", "https://www.anthropic.com/careers", "greenhouse:anthropic"),
-    ("OpenAI", "https://openai.com/careers/search/", "ashby:openai"),
+    ("Cloudflare", "https://www.cloudflare.com/careers/jobs/"),
+    ("Stripe", "https://stripe.com/jobs/search"),
+    ("Anthropic", "https://www.anthropic.com/careers"),
+    ("OpenAI", "https://openai.com/careers/search/"),
 ]
 
 ATS_HOSTS = {
@@ -37,27 +40,60 @@ class Links(HTMLParser):
             )
 
 
-def matches(url, source):
-    """Return true only for the exact HTTPS ATS board host and slug."""
+def source_for_url(url):
+    """Extract a recognized ATS provider and first path-segment board slug."""
     try:
-        kind, board = source.split(":", 1)
         parsed = urlsplit(url)
-        if (kind not in ATS_HOSTS or parsed.scheme.lower() != "https"
-                or parsed.hostname not in ATS_HOSTS[kind]
-                or parsed.username or parsed.password
-                or parsed.port not in (None, 443)):
-            return False
+        if (parsed.scheme.lower() != "https" or parsed.username
+                or parsed.password or parsed.port not in (None, 443)):
+            return None
+        host = (parsed.hostname or "").lower()
         segments = [part for part in parsed.path.split("/") if part]
-        return bool(segments) and segments[0].casefold() == board.casefold()
+        if not segments:
+            return None
+        for kind, hosts in ATS_HOSTS.items():
+            if host in hosts:
+                board = segments[0]
+                if board not in (".", "..") and len(board) <= 120:
+                    return f"{kind}:{board}"
+    except (ValueError, AttributeError):
+        return None
+    return None
+
+
+def matches(url, source):
+    """Return true only for the exact HTTPS ATS host and board slug."""
+    try:
+        expected_kind, expected_board = source.split(":", 1)
+        actual = source_for_url(url)
+        if actual is None:
+            return False
+        actual_kind, actual_board = actual.split(":", 1)
+        return (actual_kind == expected_kind
+                and actual_board.casefold() == expected_board.casefold())
     except (ValueError, AttributeError):
         return False
 
 
 def discover(seeds=None, http_get=requests.get):
-    """Return verified source metadata; failed or ambiguous candidates are omitted."""
+    """Return employer-to-board evidence; skip every unproven candidate."""
     registry = {}
-    for company, careers_url, source in (SEEDS if seeds is None else seeds):
+    for seed in (SEEDS if seeds is None else seeds):
         try:
+            if len(seed) == 2:
+                company, careers_url = seed
+                expected_source = None
+            elif len(seed) == 3:
+                company, careers_url, expected_source = seed
+            else:
+                continue
+
+            page = urlsplit(careers_url)
+            if (page.scheme.lower() != "https" or not page.hostname
+                    or page.username or page.password
+                    or page.port not in (None, 443)):
+                continue
+
             response = http_get(
                 careers_url,
                 timeout=(5, 20),
@@ -66,21 +102,22 @@ def discover(seeds=None, http_get=requests.get):
             )
             if response.status_code != 200:
                 continue
+
             parser = Links()
             parser.feed(response.text)
-            evidence = next(
-                (urljoin(careers_url, link) for link in parser.urls
-                 if matches(urljoin(careers_url, link), source)),
-                None,
-            )
-            if evidence is None:
-                continue
-            registry[source] = {
-                "company": company,
-                "official_careers_url": careers_url,
-                "reviewed_at": datetime.now(timezone.utc).isoformat(),
-                "board_evidence_url": evidence,
-            }
+            for link in parser.urls:
+                evidence = urljoin(careers_url, link)
+                source = source_for_url(evidence)
+                if source is None:
+                    continue
+                if expected_source is not None and source.casefold() != expected_source.casefold():
+                    continue
+                registry[source] = {
+                    "company": company,
+                    "official_careers_url": careers_url,
+                    "reviewed_at": datetime.now(timezone.utc).isoformat(),
+                    "board_evidence_url": evidence,
+                }
         except (requests.RequestException, ValueError, TypeError):
             # Fail closed: unavailable pages never create a trusted source.
             continue
