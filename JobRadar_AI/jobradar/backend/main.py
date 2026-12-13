@@ -1076,6 +1076,32 @@ def report(send=True):
 
     return path
 
+# V3 dated export helper. Does not certify the legacy report's rows.
+def dated_verified_workbook(day, rows):
+    """Build a single-sheet export from explicitly verified records only."""
+    w = Workbook()
+    w.remove(w.active)
+    required = ("company", "title", "location", "url", "source",
+                "employer_evidence_url", "verified_at", "eligibility")
+    accepted = {}
+    for row in rows:
+        if row.get("verification_status") != "Verified employer and open vacancy":
+            continue
+        if not all(row.get(k) for k in required):
+            continue
+        if any(str(row[k]).strip().lower() in ("unknown", "not verified", "not disclosed")
+               for k in required):
+            continue
+        if urlsplit(row["url"]).scheme != "https":
+            continue
+        accepted.setdefault(canonical_url(row["url"]), row)
+    sheet(w, day.strftime("%d-%m-%Y"), list(accepted.values()), [
+        "company", "title", "location", "eligibility", "experience",
+        "salary", "posted", "deadline", "source", "url",
+        "employer_evidence_url", "verified_at", "verification_status"])
+    return w
+
+
 # EMAIL DELIVERY
 
 def deliver(day, path):
