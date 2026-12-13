@@ -13,6 +13,10 @@ async function proxy(req, { params }) {
     'http://backend:8000'
   ).replace(/\/+$/, '');
 
+  if (p === 'scan' && !process.env.SCAN_API_TOKEN) {
+    return new Response('Scan is not configured on this deployment', { status: 503 });
+  }
+
   const target = new URL(`${backend}/${p}`);
   target.search = new URL(req.url).search;
 
