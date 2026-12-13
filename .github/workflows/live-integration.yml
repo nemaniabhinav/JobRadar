@@ -1,0 +1,65 @@
+name: JobRadar Live Integration
+on:
+  push:
+    branches: [jobradar-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: jobradar_test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:test-only@localhost:5432/jobradar_test
+      REPORT_DIR: /tmp/jobradar-test
+      GREENHOUSE_BOARDS: anthropic,cloudflare,datadog
+      ASHBY_BOARDS: openai,notion,linear
+      LEVER_BOARDS: palantir
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: |
+          python - <<'PY'
+          import main
+          from openpyxl import load_workbook
+          from datetime import datetime, timezone
+          main.init()
+          main.scan()
+          with main.db() as c:
+              health = c.execute("SELECT * FROM health").fetchall()
+              print(health)
+              assert any(h["status"].startswith("OK:") for h in health), "No successful sources"
+              assert c.execute("SELECT count(*) AS n FROM jobs").fetchone()["n"] > 0
+          path = main.report(send=False)
+          w = load_workbook(path, read_only=True)
+          rows = list(w["New Jobs"].values)
+          urls = set()
+          for values in rows[1:]:
+              row = dict(zip(rows[0], values))
+              assert main.posted_in_window(row, datetime.now(timezone.utc))
+              url = main.canonical_url(row["url"])
+              assert url not in urls
+              urls.add(url)
+          print("Verified report rows:", len(urls))
+          print("Zero rows is valid but does not establish positive-path live verification.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-live-report
+          path: /tmp/jobradar-test/*.xlsx
+          if-no-files-found: error
