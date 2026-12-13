@@ -1,26 +1,63 @@
-# JobRadar AI — runnable starter
+# JobRadar V3 — private preview
 
-Docker Compose deployment for a Linux cloud VM. Includes FastAPI, Next.js, PostgreSQL, Selenium adapter, three ATS feed adapters, Excel reports and optional SMTP. No live integration tests have been performed. Do not expose publicly without authentication and TLS.
+JobRadar collects public vacancies from recognized ATS feeds, verifies the employer-to-board relationship from official careers pages, filters and deduplicates listings, and produces Excel reports. The V3 preview is intentionally private and is not ready for public exposure.
 
-## Setup
-1. Install Docker Engine and Docker Compose v2 on a cloud VM (suggested 2 vCPU, 4 GB RAM). Keep it running continuously.
-2. Copy `.env.example` to `.env`. Set a random alphanumeric DB_PASSWORD and a long random SCAN_API_TOKEN (generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`). Keep the token private; Compose passes it only to the backend and server-side frontend proxy. Remove the example board and enter actual public board slugs for employers whose feed usage is permitted. Greenhouse board URLs, Lever jobs URLs and Ashby job board URLs contain the slug. Multiple slugs are comma separated. No credentials are needed for public ATS feeds where permitted.
-3. Run `docker compose up -d --build` and `docker compose logs -f backend`.
-4. On your own computer use `ssh -L 3000:localhost:3000 USER@SERVER_IP` then open http://localhost:3000. Click Run scan. Check Source Health. The tunnel is intentionally private; use an authenticated HTTPS reverse proxy for public access.
-5. Configure SMTP_HOST, SMTP_USER, SMTP_PASSWORD and REPORT_TO for optional email. For Gmail use an app password if your account supports it, not your main password. Restart with `docker compose up -d --force-recreate backend`.
-6. Reports are scheduled for 18:00 Asia/Kolkata; scans at 06:00, 10:00, 13:00, 16:00 and 17:15. Download from the dashboard. Persistent Docker volumes store history and reports. Back up both volumes. Do not use `docker compose down -v` unless deleting data intentionally.
+## Current source-verification design
 
-## Selenium
-Set SELENIUM_SOURCES to a JSON array with entries such as `[{"company":"Example","url":"https://example.com/careers","permission_confirmed":true,"card":".job-card","title":".job-title","location":".location","link":"a"}]`. Replace selectors with actual permitted page selectors. The example is not a working source. No CAPTCHA bypass, login automation or pagination is included. Use official feeds or authorized alerts for LinkedIn, Indeed, Naukri and other restricted portals.
+- Employer career pages in `backend/employer_discovery.py` are discovery candidates, not trusted employers.
+- On each scan, JobRadar fetches each candidate's official HTTPS careers page and extracts links to recognized Greenhouse, Lever, and Ashby hosts.
+- Provider and board slug are discovered from the link; no slug is guessed.
+- A board is accepted only when the official page directly links to that exact board.
+- Every collected listing URL must match the same ATS provider and board slug.
+- Redirected, inaccessible, unrecognized, or unlinked sources are rejected.
+- Discovery is account-free. No job applications, LinkedIn/Unstop accounts, or manual company approvals are required.
+- The initial candidate list is deliberately small. A candidate is not confirmed unless its official page proves the ATS link.
 
-## Limitations and operational checks
-- Only configured ATS boards and permitted Selenium pages are collected; no preconfigured 40-platform coverage. Board identifiers and selectors require validation.
-- Geography and technology filtering are keyword heuristics. Remote listings may have country restrictions. Missing locations can be excluded.
-- Deduplication uses normalized company/title/location; distinct requisitions can merge, aliases can escape deduplication. No semantic AI matching is implemented.
-- Official feed presence is evidence, not independent link or employer verification. Unknown posting dates are flagged. Reports include newly discovered, not necessarily newly posted, jobs. No historical baseline is automatically excluded on first run.
-- Reports contain New Jobs, Needs Review and Source Health. No application tracker or resume ranking yet. Reports are generated once per day; review sheet intentionally repeats uncertain records from the main sheet.
-- Scheduler requires a continuously running single backend process. Slow scans may delay delivery; outages can miss scheduled runs. No guaranteed 6 PM delivery, automatic email retries, or distributed scheduling. Monitor logs and SMTP status.
-- No public authentication, no automated application submission. Do not expose the API or dashboard directly. No secrets should be committed.
+## Run locally / private VM
 
-## Troubleshooting
-`docker compose ps`, `docker compose logs --tail=100 backend`, `docker compose logs --tail=100 frontend`. For a manual report: `docker compose exec backend python -c 'from main import report; report()'` (finalizes today's report; use only after scans finish). Restart with `docker compose restart backend`.
+1. Use a Linux VM with Docker Engine and Docker Compose v2.
+2. Copy `.env.example` to `.env`.
+3. Set a strong random `DB_PASSWORD` and `SCAN_API_TOKEN`. Generate a token with:
+   ```bash
+   python -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
+   Keep `.env` private and never commit it.
+4. Start the stack:
+   ```bash
+   docker compose up -d --build
+   docker compose logs -f backend
+   ```
+5. The dashboard is bound to `127.0.0.1:3000`. Use an SSH tunnel from your own computer:
+   ```bash
+   ssh -L 3000:localhost:3000 USER@SERVER_IP
+   ```
+   Then open `http://localhost:3000`.
+6. Configure SMTP variables only if email delivery is required.
+
+## Collection and reporting
+
+- Recognized feeds: Greenhouse, Lever, Ashby.
+- Scheduled scans: 06:00, 10:00, 13:00, 16:00 and 17:15 Asia/Kolkata.
+- Daily Excel report: 18:00 Asia/Kolkata.
+- PostgreSQL stores listings, source health and report content.
+- Excel exports include filtering categories, source health, rejection summaries and explicit verification states.
+- Public feed presence is not treated as proof of employer ownership; the official-page link is required for V3 verified results.
+- The standard dashboard's historical feed-only report remains clearly separate from the strict V3 verified report.
+
+## Current limitations — not public-launch ready
+
+- Employer discovery currently checks the candidate careers pages listed in `SEEDS`; it does not crawl the entire web or claim coverage of 40+ job platforms.
+- Only direct links to the recognized ATS hosts are currently supported.
+- Location, seniority and role matching are rule-based and may need human review.
+- Remote job location text does not prove that an applicant in every country is eligible.
+- Unknown posting dates and missing eligibility evidence are not invented.
+- The deployment has no public user authentication or public-facing TLS configuration. Keep it private behind localhost/SSH until authentication, authorization, rate limiting, backups, monitoring and deployment checks are completed.
+- No job application submission or account login automation is included.
+
+## V3 verification
+
+Pushes to `jobradar-v2` run backend tests and a frontend production build. The final report-producing preview workflow is manual-only and must not be run until the full implementation and CI review are complete.
+
+## Data safety
+
+Back up the PostgreSQL and reports volumes. Do not run `docker compose down -v` unless intentionally deleting all stored data.
