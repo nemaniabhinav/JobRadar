@@ -22,5 +22,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
-      - run: python -m py_compile main.py employer_discovery.py verified_report.py
-      - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification
+      - run: python -m py_compile main.py employer_discovery.py verified_report.py external_source_policy.py
+      - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy
