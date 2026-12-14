@@ -90,8 +90,8 @@ def verified_rows(source, employer):
 
 
 
-# These are the two previously verified core sources. Optional boards remain
-# out of scope. Ownership must still be discovered live on every run.
+# Core sources are a minimum health gate, not a coverage allowlist.
+# Every additional live-verified board is included.
 CORE_SOURCES = {"greenhouse:anthropic": "Anthropic", "ashby:openai": "OpenAI"}
 RETRYABLE = {408, 425, 429, 500, 502, 503, 504}
 CLOSED = (b"this job is no longer available", b"job posting not found",
@@ -108,7 +108,7 @@ def discover_core():
         found = discover()
         if all(found.get(source, {}).get("company") == name
                for source, name in CORE_SOURCES.items()):
-            return {source: found[source] for source in CORE_SOURCES}
+            return found
         if attempt < 2:
             time.sleep(2 ** attempt)
     raise RuntimeError("Core employer ownership could not be confirmed; refusing partial report")
