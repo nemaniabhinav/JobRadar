@@ -1,0 +1,44 @@
+name: JobRadar Live Employer Audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [jobradar-v2]
+    paths:
+      - '.github/workflows/jobradar-live-employer-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      REPORT_DIR: /tmp/jobradar-audit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Verify live employer pages and ATS feeds
+        run: |
+          python - <<'PY'
+          import employer_discovery as d
+          import verified_report as v
+          found = d.discover()
+          print("Candidate employers:", len(d.SEEDS))
+          print("Verified boards:", len(found))
+          for source, employer in found.items():
+              try:
+                  rows = v.board_records(source)
+                  print(employer["company"], source, "LIVE", len(rows))
+              except Exception as exc:
+                  print(employer["company"], source, "FAILED", type(exc).__name__)
+          confirmed = {e["company"] for e in found.values()}
+          for company, url in d.SEEDS:
+              if company not in confirmed:
+                  print(company, "OWNERSHIP UNCONFIRMED")
+          assert found, "No verified boards"
+          PY

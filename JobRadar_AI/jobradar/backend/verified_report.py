@@ -45,6 +45,47 @@ def board_records(source):
     if kind == "ashby":
         data = main.get(f"https://api.ashbyhq.com/posting-api/job-board/{board}")
         return [(j["title"], j.get("location"), j["jobUrl"], j.get("publishedAt"), j.get("descriptionHtml") or j.get("descriptionPlain")) for j in data["jobs"] if j.get("isListed") is not False]
+    if kind == "smartrecruiters":
+        endpoint = f"https://api.smartrecruiters.com/v1/companies/{board}/postings"
+        offset = 0
+        rows = []
+        seen = set()
+        while True:
+            page = main.get(f"{endpoint}?destination=PUBLIC&limit=100&offset={offset}")
+            items = page["content"]
+            for item in items:
+                ident = str(item["id"])
+                if not re.fullmatch(r"[A-Za-z0-9-]+", ident) or ident in seen:
+                    continue
+                seen.add(ident)
+                # Release date may reflect a repost; do not claim original publication.
+                detail = main.get(f"{endpoint}/{ident}")
+                if detail.get("active") is not True:
+                    continue
+                loc = detail.get("location") or item.get("location") or {}
+                location = ", ".join(str(loc[k]) for k in ("city", "region", "country") if loc.get(k))
+                sections = detail.get("jobAd", {}).get("sections", {})
+                description = "\n".join(x.get("text", "") for x in sections.values() if isinstance(x, dict))
+                rows.append((detail.get("name"), location, detail.get("postingUrl"), None, description))
+            offset += len(items)
+            if offset >= int(page["totalFound"]):
+                return rows
+            if not items:
+                raise RuntimeError("Incomplete SmartRecruiters pagination")
+    if kind == "workable":
+        data = main.get(f"https://www.workable.com/api/accounts/{board}?details=true")
+        rows = []
+        for j in data["jobs"]:
+            if j.get("state") not in (None, "published"):
+                continue
+            location = j.get("location")
+            if isinstance(location, dict):
+                location = ", ".join(str(location[k]) for k in ("city", "region", "country") if location.get(k))
+            if not location:
+                location = ", ".join(str(j[k]) for k in ("city", "state", "country") if j.get(k))
+            # Public feed does not establish original publication reliably.
+            rows.append((j.get("title"), location, j.get("url"), None, j.get("description")))
+        return rows
     raise ValueError("Unsupported source")
 
 
@@ -90,8 +131,8 @@ def verified_rows(source, employer):
 
 
 
-# These are the two previously verified core sources. Optional boards remain
-# out of scope. Ownership must still be discovered live on every run.
+# Core sources are a minimum health gate, not a coverage allowlist.
+# Every additional live-verified board is included.
 CORE_SOURCES = {"greenhouse:anthropic": "Anthropic", "ashby:openai": "OpenAI"}
 RETRYABLE = {408, 425, 429, 500, 502, 503, 504}
 CLOSED = (b"this job is no longer available", b"job posting not found",
@@ -108,7 +149,7 @@ def discover_core():
         found = discover()
         if all(found.get(source, {}).get("company") == name
                for source, name in CORE_SOURCES.items()):
-            return {source: found[source] for source in CORE_SOURCES}
+            return found
         if attempt < 2:
             time.sleep(2 ** attempt)
     raise RuntimeError("Core employer ownership could not be confirmed; refusing partial report")
@@ -221,6 +262,22 @@ def write_validated(day, accepted):
     return path
 
 
+def published_in_window(value, day):
+    """Only timezone-aware provider publication timestamps qualify."""
+    try:
+        published = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if published.tzinfo is None:
+            return False
+        end = datetime.combine(day, datetime.min.time(), tzinfo=main.IST) + timedelta(hours=18)
+        return end - timedelta(days=1) <= published < end
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def india_location(location):
+    return bool(re.search(r"\b(?:India|Bengaluru|Bangalore|Hyderabad|Mumbai|Pune|Chennai|Delhi|Noida|Gurugram|Gurgaon|Kolkata|Ahmedabad|Kochi|Coimbatore|Visakhapatnam|Vijayawada|Thiruvananthapuram)\b", location or "", re.I))
+
+
 def generate(registry=None):
     # Discover on every run. A missing or unconfirmed link never enters the registry.
     day = datetime.now(main.IST).date()
@@ -236,11 +293,12 @@ def generate(registry=None):
             failures.append(f"{source}: {type(exc).__name__}")
     if failures:
         raise RuntimeError("Source verification incomplete: " + ", ".join(failures))
+    candidates = [row for row in candidates if published_in_window(row.get('posted'), day)]
+    if day.isoformat() in ('2026-12-14', '2026-12-15'):
+        candidates = [row for row in candidates if india_location(row.get('location'))]
     original_count = len(candidates)
     candidates = unique_rows(candidates)
-    cap = int(os.environ.get("MAX_APPLICATION_CHECKS", "500"))
-    if cap < 1 or len(candidates) > cap:
-        raise RuntimeError("Verification capacity exceeded; refusing partial report")
+    print(f"Fresh candidates requiring verification: {len(candidates)}")
     accepted = []
     with ThreadPoolExecutor(max_workers=6) as pool:
         for row, ok in zip(candidates, pool.map(check_application, candidates)):

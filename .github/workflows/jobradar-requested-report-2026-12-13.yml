@@ -1,0 +1,70 @@
+name: JobRadar Requested Fresh Report 13 December 2026
+on:
+  push:
+    branches: [jobradar-v2]
+    paths:
+      - '.github/workflows/jobradar-requested-report-2026-12-13.yml'
+permissions:
+  contents: read
+concurrency:
+  group: jobradar-requested-report-2026-12-13
+  cancel-in-progress: false
+jobs:
+  requested-report:
+    if: github.ref == 'refs/heads/jobradar-v2' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      REPORT_DIR: /tmp/jobradar-requested-report
+      MAX_APPLICATION_CHECKS: '500'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m py_compile daily_report.py verified_report.py
+      - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability
+      - name: Confirm explicitly requested report date
+        run: test "$(TZ=Asia/Kolkata date +%F)" = '2026-12-13'
+      - name: Generate verified live workbook
+        run: python daily_report.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JobRadar-Requested-Fresh-Report
+          path: /tmp/jobradar-requested-report/*.xlsx
+          if-no-files-found: error
+          retention-days: 14
+      - name: Send fresh report to configured recipient (once for requested date)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          REPORT_FROM: ${{ vars.REPORT_FROM }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          REPORT_TO: ${{ secrets.REPORT_TO }}
+        run: |
+          set -euo pipefail
+          for key in DATABASE_URL REPORT_TO; do
+            if [[ -z "${!key:-}" ]]; then
+              echo "::error::Missing required configuration: ${key}"
+              exit 1
+            fi
+          done
+          if [[ -z "${RESEND_API_KEY:-}" ]]; then
+            for key in SMTP_HOST SMTP_USER SMTP_PASSWORD; do
+              if [[ -z "${!key:-}" ]]; then
+                echo "::error::Missing Resend key and SMTP fallback configuration: ${key}"
+                exit 1
+              fi
+            done
+          fi
+          files=(/tmp/jobradar-requested-report/*.xlsx)
+          test "${#files[@]}" -eq 1
+          test "$(TZ=Asia/Kolkata date +%F)" = '2026-12-13'
+          python daily_report.py --deliver "${files[0]}"
