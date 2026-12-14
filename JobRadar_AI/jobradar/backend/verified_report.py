@@ -274,6 +274,10 @@ def published_in_window(value, day):
         return False
 
 
+def india_location(location):
+    return bool(re.search(r"\b(?:India|Bengaluru|Bangalore|Hyderabad|Mumbai|Pune|Chennai|Delhi|Noida|Gurugram|Gurgaon|Kolkata|Ahmedabad|Kochi|Coimbatore|Visakhapatnam|Vijayawada|Thiruvananthapuram)\b", location or "", re.I))
+
+
 def generate(registry=None):
     # Discover on every run. A missing or unconfirmed link never enters the registry.
     day = datetime.now(main.IST).date()
@@ -290,6 +294,8 @@ def generate(registry=None):
     if failures:
         raise RuntimeError("Source verification incomplete: " + ", ".join(failures))
     candidates = [row for row in candidates if published_in_window(row.get('posted'), day)]
+    if day.isoformat() in ('2026-12-14', '2026-12-15'):
+        candidates = [row for row in candidates if india_location(row.get('location'))]
     original_count = len(candidates)
     candidates = unique_rows(candidates)
     print(f"Fresh candidates requiring verification: {len(candidates)}")
