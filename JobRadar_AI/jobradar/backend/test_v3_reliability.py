@@ -14,6 +14,7 @@ class ReliabilityTests(unittest.TestCase):
     def row(self, url="https://job-boards.greenhouse.io/anthropic/jobs/123"):
         return dict(company="Anthropic", title="Software Engineer", location="India",
                     url=url, source="greenhouse:anthropic", eligibility="Bachelor degree",
+                    posted=datetime.now(v.main.IST).replace(hour=17,minute=0,second=0,microsecond=0).isoformat(),
                     deadline="Not disclosed", employer_evidence_url="https://www.anthropic.com/careers/jobs",
                     verified_at=datetime.now(v.main.IST).isoformat(),
                     verification_status="Verified employer and open vacancy")
@@ -24,6 +25,11 @@ class ReliabilityTests(unittest.TestCase):
         result.__exit__ = Mock(return_value=False)
         result.iter_content.return_value = iter([body])
         return result
+
+    def test_exact_publication_window(self):
+        day = date(2026,12,15)
+        for value, expected in [("2026-12-14T12:30:00Z", True), ("2026-12-14T12:29:59Z", False), ("2026-12-15T12:29:59Z", True), ("2026-12-15T12:30:00Z", False), ("2026-12-15", False), (None, False)]:
+            self.assertEqual(v.published_in_window(value, day), expected)
 
     def test_duplicate_provider_aliases_and_tracking(self):
         rows = [self.row(), self.row("https://boards.greenhouse.io/anthropic/jobs/123?utm_source=x"),
