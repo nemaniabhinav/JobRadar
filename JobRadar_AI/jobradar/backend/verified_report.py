@@ -221,6 +221,18 @@ def write_validated(day, accepted):
     return path
 
 
+def published_in_window(value, day):
+    """Only timezone-aware provider publication timestamps qualify."""
+    try:
+        published = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if published.tzinfo is None:
+            return False
+        end = datetime.combine(day, datetime.min.time(), tzinfo=main.IST) + timedelta(hours=18)
+        return end - timedelta(days=1) <= published < end
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
 def generate(registry=None):
     # Discover on every run. A missing or unconfirmed link never enters the registry.
     day = datetime.now(main.IST).date()
@@ -236,11 +248,10 @@ def generate(registry=None):
             failures.append(f"{source}: {type(exc).__name__}")
     if failures:
         raise RuntimeError("Source verification incomplete: " + ", ".join(failures))
+    candidates = [row for row in candidates if published_in_window(row.get('posted'), day)]
     original_count = len(candidates)
     candidates = unique_rows(candidates)
-    cap = int(os.environ.get("MAX_APPLICATION_CHECKS", "500"))
-    if cap < 1 or len(candidates) > cap:
-        raise RuntimeError("Verification capacity exceeded; refusing partial report")
+    print(f"Fresh candidates requiring verification: {len(candidates)}")
     accepted = []
     with ThreadPoolExecutor(max_workers=6) as pool:
         for row, ok in zip(candidates, pool.map(check_application, candidates)):
