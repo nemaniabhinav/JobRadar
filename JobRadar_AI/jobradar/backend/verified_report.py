@@ -72,6 +72,20 @@ def board_records(source):
                 return rows
             if not items:
                 raise RuntimeError("Incomplete SmartRecruiters pagination")
+    if kind == "workable":
+        data = main.get(f"https://www.workable.com/api/accounts/{board}?details=true")
+        rows = []
+        for j in data["jobs"]:
+            if j.get("state") not in (None, "published"):
+                continue
+            location = j.get("location")
+            if isinstance(location, dict):
+                location = ", ".join(str(location[k]) for k in ("city", "region", "country") if location.get(k))
+            if not location:
+                location = ", ".join(str(j[k]) for k in ("city", "state", "country") if j.get(k))
+            # Public feed does not establish original publication reliably.
+            rows.append((j.get("title"), location, j.get("url"), None, j.get("description")))
+        return rows
     raise ValueError("Unsupported source")
 
 
