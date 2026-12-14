@@ -17,6 +17,78 @@
     {
       "company": "OpenAI",
       "careers_url": "https://openai.com/careers/search/"
+    },
+    {
+      "company": "Databricks",
+      "careers_url": "https://www.databricks.com/company/careers"
+    },
+    {
+      "company": "Figma",
+      "careers_url": "https://www.figma.com/careers/"
+    },
+    {
+      "company": "Notion",
+      "careers_url": "https://www.notion.com/careers"
+    },
+    {
+      "company": "Vercel",
+      "careers_url": "https://vercel.com/careers"
+    },
+    {
+      "company": "GitLab",
+      "careers_url": "https://about.gitlab.com/jobs/"
+    },
+    {
+      "company": "Coinbase",
+      "careers_url": "https://www.coinbase.com/careers"
+    },
+    {
+      "company": "Reddit",
+      "careers_url": "https://www.redditinc.com/careers"
+    },
+    {
+      "company": "MongoDB",
+      "careers_url": "https://www.mongodb.com/company/careers"
+    },
+    {
+      "company": "Rubrik",
+      "careers_url": "https://www.rubrik.com/company/careers"
+    },
+    {
+      "company": "Razorpay",
+      "careers_url": "https://razorpay.com/jobs/"
+    },
+    {
+      "company": "Postman",
+      "careers_url": "https://www.postman.com/company/careers/"
+    },
+    {
+      "company": "BrowserStack",
+      "careers_url": "https://www.browserstack.com/careers"
+    },
+    {
+      "company": "Atlassian",
+      "careers_url": "https://www.atlassian.com/company/careers"
+    },
+    {
+      "company": "Datadog",
+      "careers_url": "https://careers.datadoghq.com/"
+    },
+    {
+      "company": "Elastic",
+      "careers_url": "https://www.elastic.co/careers"
+    },
+    {
+      "company": "Grafana Labs",
+      "careers_url": "https://grafana.com/about/careers/"
+    },
+    {
+      "company": "Canonical",
+      "careers_url": "https://canonical.com/careers"
+    },
+    {
+      "company": "Hugging Face",
+      "careers_url": "https://huggingface.co/jobs"
     }
   ]
 }
