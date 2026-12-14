@@ -45,6 +45,33 @@ def board_records(source):
     if kind == "ashby":
         data = main.get(f"https://api.ashbyhq.com/posting-api/job-board/{board}")
         return [(j["title"], j.get("location"), j["jobUrl"], j.get("publishedAt"), j.get("descriptionHtml") or j.get("descriptionPlain")) for j in data["jobs"] if j.get("isListed") is not False]
+    if kind == "smartrecruiters":
+        endpoint = f"https://api.smartrecruiters.com/v1/companies/{board}/postings"
+        offset = 0
+        rows = []
+        seen = set()
+        while True:
+            page = main.get(f"{endpoint}?destination=PUBLIC&limit=100&offset={offset}")
+            items = page["content"]
+            for item in items:
+                ident = str(item["id"])
+                if not re.fullmatch(r"[A-Za-z0-9-]+", ident) or ident in seen:
+                    continue
+                seen.add(ident)
+                # Release date may reflect a repost; do not claim original publication.
+                detail = main.get(f"{endpoint}/{ident}")
+                if detail.get("active") is not True:
+                    continue
+                loc = detail.get("location") or item.get("location") or {}
+                location = ", ".join(str(loc[k]) for k in ("city", "region", "country") if loc.get(k))
+                sections = detail.get("jobAd", {}).get("sections", {})
+                description = "\n".join(x.get("text", "") for x in sections.values() if isinstance(x, dict))
+                rows.append((detail.get("name"), location, detail.get("postingUrl"), None, description))
+            offset += len(items)
+            if offset >= int(page["totalFound"]):
+                return rows
+            if not items:
+                raise RuntimeError("Incomplete SmartRecruiters pagination")
     raise ValueError("Unsupported source")
 
 
