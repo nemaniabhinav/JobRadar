@@ -55,6 +55,7 @@ ATS_HOSTS = {
     "lever": {"jobs.lever.co", "jobs.eu.lever.co"},
     "ashby": {"jobs.ashbyhq.com"},
     "smartrecruiters": {"jobs.smartrecruiters.com", "careers.smartrecruiters.com"},
+    "workable": {"apply.workable.com"},
 }
 
 
