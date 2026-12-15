@@ -41,6 +41,8 @@ jobs:
       - name: Generate and validate real daily V3 workbook
         env:
           JSEARCH_ENABLED: ${{ vars.JSEARCH_ENABLED }}
+          JOBRADAR_ENFORCE_CUTOFF: '1'
+          JOBRADAR_COVERAGE_AUDIT: '1'
           UNSTOP_ENABLED: '1'
           SOCIALTAP_ENABLED: '1'
           SOCIALTAP_API_KEY: ${{ secrets.SOCIALTAP_API_KEY }}
@@ -76,6 +78,7 @@ jobs:
             /tmp/jobradar-daily-v3/jsearch-audit-*.json
             /tmp/jobradar-daily-v3/unstop-audit-*.json
             /tmp/jobradar-daily-v3/socialtap-audit-*.json
+            /tmp/jobradar-daily-v3/coverage-audit-*.json
             /tmp/jobradar-daily-v3/PRELIMINARY-leads-*.csv
           if-no-files-found: ignore
           retention-days: 14
@@ -84,6 +87,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           JOBRADAR_HISTORY_ENABLED: '1'
+          JOBRADAR_ENFORCE_CUTOFF: '1'
           JOBRADAR_PRELIMINARY_ENABLED: '1'
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           REPORT_FROM: ${{ vars.REPORT_FROM }}
