@@ -173,6 +173,26 @@
     {
       "company": "Nestlé India",
       "careers_url": "https://www.nestle.in/jobs"
+    },
+    {
+      "company": "CommerceIQ",
+      "careers_url": "https://www.commerceiq.ai/careers"
+    },
+    {
+      "company": "Karya",
+      "careers_url": "https://www.karya.in/join-us/careers/"
+    },
+    {
+      "company": "AlphaSense India",
+      "careers_url": "https://www.alpha-sense.com/careers/india/"
+    },
+    {
+      "company": "AQR",
+      "careers_url": "https://careers.aqr.com/"
+    },
+    {
+      "company": "Quince",
+      "careers_url": "https://www.quince.com/careers"
     }
   ]
 }
