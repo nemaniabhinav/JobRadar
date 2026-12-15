@@ -1,0 +1,127 @@
+name: One-time India-first LinkedIn discovery leads
+on:
+  push:
+    branches: [one-time-leads-dec15]
+    paths: ['.github/workflows/jobradar-one-time-leads-dec15.yml']
+permissions:
+  contents: read
+concurrency:
+  group: jobradar-one-time-leads-dec15
+  cancel-in-progress: false
+jobs:
+  deliver:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - name: Collect bounded discovery leads and deliver clearly labeled CSV
+        working-directory: JobRadar_AI/jobradar/backend
+        env:
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          REPORT_FROM: ${{ vars.REPORT_FROM }}
+          REPORT_TO: ${{ secrets.REPORT_TO }}
+        run: |
+          python - <<'PY'
+          import base64, csv, io, os, re
+          from datetime import datetime, timedelta, timezone
+          from urllib.parse import urlsplit
+          import requests
+          from jsearch_discovery import candidates, HOST
+          now = datetime.now(timezone.utc)
+          ist = timezone(timedelta(hours=5, minutes=30))
+          if now.astimezone(ist).date().isoformat() != "2026-12-15":
+              raise SystemExit("One-time report expired")
+          if not all(os.getenv(k) for k in ("RAPIDAPI_KEY", "RESEND_API_KEY", "REPORT_TO")):
+              raise SystemExit("Missing configured credentials")
+          rows = {}
+          # One-off maximum twelve pages; no retries or recurring changes.
+          searches = [("jobs in India via LinkedIn", "in", 10),
+                      ("remote jobs hiring candidates in India via LinkedIn", "us", 2)]
+          for query, country, pages in searches:
+              try:
+                  response = requests.get("https://" + HOST + "/search-v2",
+                      headers={"x-rapidapi-key": os.environ["RAPIDAPI_KEY"], "x-rapidapi-host": HOST},
+                      params={"query": query, "country": country, "language": "en",
+                              "date_posted": "3days", "num_pages": pages},
+                      timeout=(5, 100), allow_redirects=False)
+                  print("Search market:", country, "HTTP:", response.status_code)
+                  if response.status_code != 200:
+                      continue
+                  payload = response.json()
+                  raw = {j.get("job_id"): j for j in payload.get("data", {}).get("jobs", []) if isinstance(j,dict)}
+                  for c in candidates(payload):
+                      if not c["linkedin_links"]:
+                          continue
+                      try:
+                          stamp = datetime.fromisoformat(c["reported_posted_utc"].replace("Z", "+00:00"))
+                          if stamp.tzinfo is None or not now - timedelta(hours=24) <= stamp <= now:
+                              continue
+                      except (TypeError, ValueError):
+                          continue
+                      domestic = c["country"].casefold() in ("in", "india")
+                      eligibility = "India location reported by API"
+                      if not domestic:
+                          description = str(raw.get(c["id"], {}).get("job_description") or "")
+                          match = re.search(r"\b(?:remote (?:from|in)|work remotely from|applicants based in|candidates based in|hire in|hiring in)\s+India\b", description, re.I)
+                          if not c["remote"] or not match:
+                              continue
+                          if re.search(r"\bIndia\b[^.]{0,60}\b(?:excluded|not eligible|not available)\b", description, re.I):
+                              continue
+                          eligibility = "API description indicates India eligibility; unconfirmed"
+                      link = c["linkedin_links"][0]
+                      match = re.search(r"(\d+)$", urlsplit(link).path.rstrip("/"))
+                      identity = match.group(1) if match else urlsplit(link).path.casefold().rstrip("/")
+                      rows.setdefault(identity, (domestic, c, stamp, link, eligibility))
+              except (requests.RequestException, ValueError, TypeError, AttributeError):
+                  print("Search failed for market:", country)
+          ranked = sorted(rows.values(), key=lambda item: (not item[0], -item[2].timestamp()))
+          # Limit foreign leads to ten and preserve India-first ordering.
+          selected = [r for r in ranked if r[0]][:60] + [r for r in ranked if not r[0]][:10]
+          selected = selected[:60]
+          india = sum(r[0] for r in selected)
+          print("Selected lead count:", len(selected), "India:", india, "Foreign:", len(selected)-india)
+          if not selected:
+              raise SystemExit("No qualifying discovery leads; no empty email sent")
+          def safe(v):
+              v = str(v or "")
+              return "'" + v if v.lstrip().startswith(("=", "+", "-", "@")) else v
+          stream = io.StringIO()
+          writer = csv.writer(stream)
+          writer.writerow(["Company","Job title","Location","Country","Employment type",
+                           "API-reported posting time IST","LinkedIn URL","Application eligibility evidence",
+                           "Verification status"])
+          for domestic, c, stamp, link, eligibility in selected:
+              writer.writerow([safe(v) for v in (c["company"], c["title"], c["location"], c["country"],
+                  c["employment_type"], stamp.astimezone(ist).isoformat(), link, eligibility,
+                  "UNVERIFIED LEAD - original date and open status not independently confirmed")])
+          report = stream.getvalue().encode("utf-8-sig")
+          filename = "JobRadar-15-12-2026-UNVERIFIED-LinkedIn-leads.csv"
+          with open("/tmp/" + filename, "wb") as f:
+              f.write(report)
+          payload = {"from": os.getenv("REPORT_FROM") or "JobRadar AI <onboarding@resend.dev>",
+              "to": [os.environ["REPORT_TO"]],
+              "subject": "JobRadar 15 December - LinkedIn discovery leads (UNVERIFIED)",
+              "text": f"One-time preliminary lead list: {len(selected)} candidates ({india} India, {len(selected)-india} foreign). API-reported times are within the last 24 hours at collection; original timestamps, vacancy status and eligibility are NOT independently confirmed. This is NOT the verified daily report. Do not treat these as confirmed fresh vacancies. Open each listing before applying.",
+              "attachments": [{"filename": filename, "content": base64.b64encode(report).decode("ascii")}]}
+          result = requests.post("https://api.resend.com/emails",
+              headers={"Authorization": "Bearer " + os.environ["RESEND_API_KEY"],
+                       "Idempotency-Key": "jobradar-one-time-unverified-leads-2026-12-15"},
+              json=payload, timeout=(5,60), allow_redirects=False)
+          print("Email provider HTTP:", result.status_code)
+          if not 200 <= result.status_code < 300 or not result.json().get("id"):
+              raise SystemExit("Email acceptance not confirmed")
+          print("One-time preliminary email accepted by Resend")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JobRadar-preliminary-leads
+          path: /tmp/JobRadar-15-12-2026-UNVERIFIED-LinkedIn-leads.csv
+          if-no-files-found: ignore
+          retention-days: 3
