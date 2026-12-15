@@ -116,8 +116,6 @@ def verified_rows(source, employer):
     for title, location, url, posted, description in board_records(source):
         if not title or not location or not description or not matches(url, source):
             continue
-        if not main.TECH_MATCH.search(title) or main.NON_TECH.search(title):
-            continue
         evidence = extract_evidence(description)
         if evidence["eligibility"] == "Not disclosed":
             continue
@@ -127,7 +125,8 @@ def verified_rows(source, employer):
             continue
         rows.append(dict(company=employer["company"], title=title, location=location, url=url,
                          source=source, posted=posted or "Not disclosed",
-                         employer_evidence_url=employer["official_careers_url"], **evidence))
+                         employer_evidence_url=employer["official_careers_url"],
+                         india_remote_eligible=explicit_india_remote(location, description), **evidence))
     return rows
 
 
@@ -279,6 +278,20 @@ def india_location(location):
     return bool(re.search(r"\b(?:India|Bengaluru|Bangalore|Hyderabad|Mumbai|Pune|Chennai|Delhi|Noida|Gurugram|Gurgaon|Kolkata|Ahmedabad|Kochi|Coimbatore|Visakhapatnam|Vijayawada|Thiruvananthapuram)\b", location or "", re.I))
 
 
+def explicit_india_remote(location, description):
+    # Foreign/remote vacancies need a positive location-specific eligibility statement.
+    # A generic "remote" or "global team" is not evidence of India eligibility.
+    text = plain(description)
+    if re.search(r"\b(?:not available|not eligible|excluded|except)\b[^.]{0,60}\bIndia\b|\bIndia\b[^.]{0,60}\b(?:excluded|not eligible|not available)\b", text, re.I):
+        return False
+    return bool(re.search(r"\bremote\b", location or "", re.I) and
+                re.search(r"\b(?:remote (?:from|in)|work remotely from|applicants based in|candidates based in|hire in|hiring in)\s+India\b", text, re.I))
+
+
+def eligible_geography(row):
+    return india_location(row.get("location")) or row.get("india_remote_eligible") is True
+
+
 def generate(registry=None):
     # Discover on every run. A missing or unconfirmed link never enters the registry.
     day = datetime.now(main.IST).date()
@@ -295,8 +308,7 @@ def generate(registry=None):
     if failures:
         raise RuntimeError("Source verification incomplete: " + ", ".join(failures))
     candidates = [row for row in candidates if published_in_window(row.get('posted'), day)]
-    if day.isoformat() in ('2026-12-14', '2026-12-15'):
-        candidates = [row for row in candidates if india_location(row.get('location'))]
+    candidates = [row for row in candidates if eligible_geography(row)]
     original_count = len(candidates)
     candidates = unique_rows(candidates)
     print(f"Fresh candidates requiring verification: {len(candidates)}")
