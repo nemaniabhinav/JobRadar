@@ -5,10 +5,11 @@ ATS mappings. A board is trusted only after its official page links directly to
 a recognized HTTPS ATS host at runtime.
 """
 import json
+import re
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import requests
 
@@ -79,7 +80,7 @@ class Links(HTMLParser):
 
 
 def source_for_url(url):
-    """Extract a recognized ATS provider and first path-segment board slug."""
+    """Extract an ATS board token, including explicit Greenhouse embedded boards."""
     try:
         parsed = urlsplit(url)
         if (parsed.scheme.lower() != "https" or parsed.username
@@ -92,7 +93,18 @@ def source_for_url(url):
         for kind, hosts in ATS_HOSTS.items():
             if host in hosts:
                 board = segments[0]
-                if board not in (".", "..") and len(board) <= 120:
+                if kind == "greenhouse" and board.casefold() == "embed":
+                    # Embedded boards carry the public board token in the
+                    # "for" query parameter, not in the first path segment.
+                    if segments != ["embed", "job_board"]:
+                        return None
+                    tokens = parse_qs(parsed.query, keep_blank_values=True).get("for", [])
+                    if len(tokens) != 1:
+                        return None
+                    board = tokens[0]
+                if kind == "greenhouse" and board.casefold() in {"embed", "internal"}:
+                    return None
+                if re.fullmatch(r"[A-Za-z0-9_-]{1,120}", board):
                     return f"{kind}:{board}"
     except (ValueError, AttributeError):
         return None
