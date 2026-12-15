@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install requests
-      - name: Verify live JSearch configuration and connectivity
+      - name: Verify rotated key with one live JSearch request
         env:
           JSEARCH_ENABLED: ${{ vars.JSEARCH_ENABLED }}
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
