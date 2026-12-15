@@ -26,6 +26,14 @@ class EvidenceTests(unittest.TestCase):
         with patch.object(v.main,"get",return_value={"jobs":[dict(detail,application_deadline="2000-01-01T00:00:00Z")]}):
             self.assertEqual(v.board_records("greenhouse:acme"),[])
 
+    def test_reporting_cutoff_uses_ist(self):
+        from datetime import timezone, date
+        with self.assertRaises(RuntimeError):
+            v.assert_reporting_cutoff(datetime(2026,12,15,12,29,59,tzinfo=timezone.utc))
+        self.assertEqual(v.assert_reporting_cutoff(datetime(2026,12,15,12,30,tzinfo=timezone.utc)),date(2026,12,15))
+        with self.assertRaises(ValueError):
+            v.assert_reporting_cutoff(datetime(2026,12,15,18,0))
+
     def test_missing_evidence(self):
         self.assertEqual(v.extract_evidence("Join our team.")["eligibility"], "Not disclosed")
 
