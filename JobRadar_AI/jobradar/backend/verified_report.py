@@ -49,7 +49,8 @@ def board_records(source):
                  (j.get("descriptionPlain") or "") + "\n" + "\n".join(x.get("content", "") for x in j.get("lists", []))) for j in data]
     if kind == "ashby":
         data = main.get(f"https://api.ashbyhq.com/posting-api/job-board/{board}")
-        return [(j["title"], j.get("location"), j["jobUrl"], j.get("publishedAt"), j.get("descriptionHtml") or j.get("descriptionPlain")) for j in data["jobs"] if j.get("isListed") is not False]
+        # Public Ashby publishedAt means LAST publication, not original publication.
+        return [(j["title"], j.get("location"), j["jobUrl"], None, j.get("descriptionHtml") or j.get("descriptionPlain")) for j in data["jobs"] if j.get("isListed") is not False]
     if kind == "smartrecruiters":
         endpoint = f"https://api.smartrecruiters.com/v1/companies/{board}/postings"
         offset = 0
