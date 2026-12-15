@@ -20,7 +20,7 @@ def key(row):
 def window(value,day,inside):
     return isinstance(value,str) and inside(value,day)
 
-def build(day,jsearch,unstop,verified,inside,india_location):
+def build(day,jsearch,unstop,verified,inside,india_location,socialtap=None):
     out={}
     confirmed={fingerprint(r["company"],r["title"],r["location"]) for r in verified}
     def add(company,title,location,source,url,stamp,kind):
@@ -45,6 +45,11 @@ def build(day,jsearch,unstop,verified,inside,india_location):
         # Approval is not original publication. Never substitute updated_at.
         add(c["company"],c["title"],c["location"],"Unstop",c["url"],
             c.get("reported_approved_at"),"API-reported approval time; original publication unconfirmed")
+    for post in (socialtap or {}).get("candidates",[]):
+        if not window(post.get("published_at"),day,inside):
+            continue
+        identity="linkedin-post:"+post["id"]
+        out.setdefault(identity,dict(zip(HEADERS,("Not confirmed","Hiring announcement - read original post","India mentioned; location unconfirmed","LinkedIn feed via SocialTap",post["url"],post["published_at"],"Post publication time, NOT vacancy publication time",STATUS,identity))))
     return list(out.values())
 
 def path_for(directory,day):
@@ -77,6 +82,8 @@ def read(path):
             ok=u.hostname in ("unstop.com","www.unstop.com") and u.path.startswith(("/jobs/","/internships/"))
         elif row["source"]=="LinkedIn via JSearch":
             ok=(u.hostname=="linkedin.com" or (u.hostname or "").endswith(".linkedin.com")) and u.path.startswith("/jobs/view/")
+        elif row["source"]=="LinkedIn feed via SocialTap":
+            ok=u.hostname in ("linkedin.com","www.linkedin.com") and bool(re.fullmatch(r"/feed/update/urn:li:activity:\d+/?",u.path)) and row["identity"]=="linkedin-post:"+u.path.rstrip("/").rsplit(":",1)[-1]
         else:
             ok=False
         if not ok:
