@@ -38,6 +38,8 @@ def message_for(path, sender, recipient, test_delivery=False, leads_path=None, v
 def deliver(path, *, test_delivery=False):
     if test_delivery and os.environ.get("JOBRADAR_DELIVERY_TEST") != "1":
         raise RuntimeError("Explicit one-time delivery test authorization required")
+    if not test_delivery and os.getenv('JOBRADAR_ENFORCE_CUTOFF') == '1':
+        report.assert_reporting_cutoff()
     ledger = "v3_delivery_test" if test_delivery else "v3_delivery"
     day = datetime.strptime(path.stem, "%d-%m-%Y").date()
     if day != datetime.now(main.IST).date():
