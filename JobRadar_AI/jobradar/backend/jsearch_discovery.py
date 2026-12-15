@@ -67,12 +67,13 @@ def collect(http_get=requests.get):
     if (os.getenv("RAPIDAPI_HOST") or HOST).strip() != HOST:
         return {"status": "invalid RAPIDAPI_HOST", "candidates": []}
     try:
+        pages = max(1, min(5, int(os.getenv('JSEARCH_PAGES','1'))))
         # One page = one credit. Three-day upstream filter includes yesterday
         # evening; exact rolling-window validation is performed using ATS dates.
         response = http_get("https://" + HOST + "/search-v2",
             headers={"x-rapidapi-key": key, "x-rapidapi-host": HOST},
             params={"query": "jobs in India via LinkedIn", "country": "in",
-                    "language": "en", "date_posted": "3days", "num_pages": 1},
+                    "language": "en", "date_posted": "3days", "num_pages": pages},
             timeout=(5, 30), allow_redirects=False)
         if response.status_code != 200:
             return {"status": f"HTTP {response.status_code}", "candidates": []}
