@@ -1075,7 +1075,7 @@ def dated_verified_workbook(day, rows):
     sheet(w, day.strftime("%d-%m-%Y"), list(accepted.values()), [
         "company", "title", "location", "eligibility", "experience",
         "salary", "posted", "deadline", "source", "url",
-        "employer_evidence_url", "verified_at", "verification_status"])
+        "employer_evidence_url", "verified_at", "verification_status", "discovery_source"])
     return w
 
 
