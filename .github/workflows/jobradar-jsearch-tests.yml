@@ -25,5 +25,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
-      - run: python -m py_compile jsearch_discovery.py main.py verified_report.py daily_report.py
-      - run: python -m unittest -v test_jsearch_discovery test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability
+      - run: python -m py_compile jsearch_discovery.py main.py verified_report.py daily_report.py unstop_discovery.py preliminary_leads.py vacancy_history.py
+      - run: python -m unittest -v test_jsearch_discovery test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability test_unstop_discovery test_preliminary_leads
