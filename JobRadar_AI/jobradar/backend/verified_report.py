@@ -3,6 +3,7 @@ import os
 import re
 import time
 import tempfile
+import json
 from pathlib import Path
 
 import requests
@@ -343,19 +344,34 @@ def eligible_geography(row):
     return india_location(row.get("location")) or row.get("india_remote_eligible") is True
 
 
+def assert_reporting_cutoff(now=None):
+    now = now or datetime.now(main.IST)
+    if now.tzinfo is None:
+        raise ValueError('Reporting clock must be timezone-aware')
+    local = now.astimezone(main.IST)
+    if local.hour < 18:
+        raise RuntimeError('Production report must not start before 18:00 IST')
+    return local.date()
+
+
 def generate(registry=None):
     # Discover on every run. A missing or unconfirmed link never enters the registry.
-    day = datetime.now(main.IST).date()
+    day = assert_reporting_cutoff() if os.getenv('JOBRADAR_ENFORCE_CUTOFF') == '1' else datetime.now(main.IST).date()
     registry = discover_core() if registry is None else registry
     if not registry:
         raise RuntimeError("No employer-to-ATS ownership links could be confirmed; refusing report")
     candidates = []
     failures = []
+    coverage = []
     for source, employer in registry.items():
         try:
-            candidates.extend(verified_rows(source, employer))
+            rows = verified_rows(source, employer)
+            candidates.extend(rows)
+            coverage.append({'source':source,'company':employer['company'],'eligible_evidence_rows':len(rows),'original_window_rows':sum(published_in_window(r.get('posted'),day) for r in rows),'india_eligible_window_rows':sum(published_in_window(r.get('posted'),day) and eligible_geography(r) for r in rows)})
         except Exception as exc:
             failures.append(f"{source}: {type(exc).__name__}")
+    if os.getenv('JOBRADAR_COVERAGE_AUDIT') == '1':
+        (main.REPORTS / f'coverage-audit-{day.isoformat()}.json').write_text(json.dumps({'report_day':day.isoformat(),'board_count':len(registry),'boards':coverage,'failures':failures},indent=2),encoding='utf-8')
     if failures:
         raise RuntimeError("Source verification incomplete: " + ", ".join(failures))
     candidates = [row for row in candidates if published_in_window(row.get('posted'), day)]
