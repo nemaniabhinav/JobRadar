@@ -109,6 +109,22 @@
     {
       "company": "PayGlocal",
       "careers_url": "https://payglocal.in/careers"
+    },
+    {
+      "company": "Groww",
+      "careers_url": "https://groww.in/careers"
+    },
+    {
+      "company": "InMobi",
+      "careers_url": "https://www.inmobi.com/company/careers"
+    },
+    {
+      "company": "HighRadius",
+      "careers_url": "https://www.highradius.com/about/career/"
+    },
+    {
+      "company": "Druva",
+      "careers_url": "https://www.druva.com/why-druva/explore/careers"
     }
   ]
 }
