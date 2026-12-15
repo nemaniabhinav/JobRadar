@@ -1,0 +1,29 @@
+name: JobRadar JSearch integration tests
+on:
+  push:
+    branches: [jsearch-integration-dec15]
+  pull_request:
+    paths:
+      - 'JobRadar_AI/jobradar/backend/**'
+      - '.github/workflows/jobradar-jsearch-tests.yml'
+      - '.github/workflows/jobradar-daily-report.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      REPORT_DIR: /tmp/jobradar-test
+      JSEARCH_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m py_compile jsearch_discovery.py main.py verified_report.py daily_report.py
+      - run: python -m unittest -v test_jsearch_discovery test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability

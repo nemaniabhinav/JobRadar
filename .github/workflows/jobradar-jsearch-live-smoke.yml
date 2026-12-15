@@ -1,0 +1,39 @@
+name: JobRadar JSearch one-page live smoke test
+on:
+  push:
+    branches: [jsearch-integration-dec15]
+    paths: ['.github/workflows/jobradar-jsearch-live-smoke.yml']
+permissions:
+  contents: read
+concurrency:
+  group: jobradar-jsearch-one-page-smoke
+  cancel-in-progress: false
+jobs:
+  smoke:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - name: Verify rotated key with one live JSearch request
+        env:
+          JSEARCH_ENABLED: ${{ vars.JSEARCH_ENABLED }}
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          RAPIDAPI_HOST: jsearch.p.rapidapi.com
+        run: |
+          python - <<'PY'
+          from jsearch_discovery import collect
+          audit = collect()
+          print("Status:", audit["status"])
+          print("Candidate count:", len(audit["candidates"]))
+          print("LinkedIn-linked candidates:", sum(bool(c["linkedin_links"]) for c in audit["candidates"]))
+          if audit["status"] != "ok":
+              raise SystemExit("Live API test did not succeed")
+          PY

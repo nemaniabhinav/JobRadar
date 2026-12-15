@@ -13,7 +13,8 @@ from html import unescape
 from concurrent.futures import ThreadPoolExecutor
 
 import main
-from employer_discovery import discover, matches
+from employer_discovery import discover, matches, source_for_url
+import jsearch_discovery
 
 
 def plain(value):
@@ -141,7 +142,7 @@ CLOSED = (b"this job is no longer available", b"job posting not found",
           b"this job has expired")
 HEADERS = ["company", "title", "location", "eligibility", "experience",
            "salary", "posted", "deadline", "source", "url",
-           "employer_evidence_url", "verified_at", "verification_status"]
+           "employer_evidence_url", "verified_at", "verification_status", "discovery_source"]
 
 
 def discover_core():
@@ -306,7 +307,12 @@ def generate(registry=None):
                 row.update(verified_at=datetime.now(main.IST).isoformat(),
                            verification_status="Verified employer and open vacancy")
                 accepted.append(row)
+    audit = jsearch_discovery.collect()
+    jsearch_discovery.annotate(accepted, audit, source_for_url, vacancy_key)
+    accepted.sort(key=lambda row: (not india_location(row["location"]), row["discovery_source"] != "LinkedIn via JSearch"))
     path = write_validated(day, accepted)
+    if audit["status"] != "disabled":
+        jsearch_discovery.write_audit(main.REPORTS, day, audit)
     print(f"Discovered boards: {len(registry)}; candidates: {len(candidates)}; reachable: {len(accepted)}; excluded: {len(candidates)-len(accepted)}; duplicates removed: {original_count-len(candidates)}")
     return path
 
