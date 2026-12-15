@@ -61,9 +61,11 @@ def collect(http_get=requests.get):
     # Opt-in until quota and overage policy are confirmed. No automatic retries.
     if os.getenv("JSEARCH_ENABLED") != "1":
         return {"status": "disabled", "candidates": []}
-    key = os.getenv("RAPIDAPI_KEY")
-    if not key or (os.getenv("RAPIDAPI_HOST") or HOST) != HOST:
-        return {"status": "missing or invalid configuration", "candidates": []}
+    key = (os.getenv("RAPIDAPI_KEY") or "").strip()
+    if not key:
+        return {"status": "missing RAPIDAPI_KEY", "candidates": []}
+    if (os.getenv("RAPIDAPI_HOST") or HOST).strip() != HOST:
+        return {"status": "invalid RAPIDAPI_HOST", "candidates": []}
     try:
         # One page = one credit. Three-day upstream filter includes yesterday
         # evening; exact rolling-window validation is performed using ATS dates.
