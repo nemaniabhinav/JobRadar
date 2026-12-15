@@ -36,9 +36,13 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
-      - run: python -m py_compile verified_report.py daily_report.py employer_discovery.py
-      - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability
+      - run: python -m py_compile verified_report.py daily_report.py employer_discovery.py jsearch_discovery.py
+      - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability test_jsearch_discovery
       - name: Generate and validate real daily V3 workbook
+        env:
+          JSEARCH_ENABLED: ${{ vars.JSEARCH_ENABLED }}
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          RAPIDAPI_HOST: ${{ secrets.RAPIDAPI_HOST }}
         run: python daily_report.py
       - name: Independently validate artifact
         run: |
@@ -56,6 +60,13 @@ jobs:
           name: JobRadar-Daily-V3
           path: /tmp/jobradar-daily-v3/*.xlsx
           if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JSearch-Discovery-Audit
+          path: /tmp/jobradar-daily-v3/jsearch-audit-*.json
+          if-no-files-found: ignore
           retention-days: 14
       - name: Deliver verified daily report (production only)
         if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
