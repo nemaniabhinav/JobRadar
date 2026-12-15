@@ -52,3 +52,5 @@ jobs:
             /tmp/jobradar-india-careers-preview/coverage-audit-*.json
           retention-days: 3
           if-no-files-found: ignore
+
+# Re-run after Greenhouse embedded board parsing correction.
