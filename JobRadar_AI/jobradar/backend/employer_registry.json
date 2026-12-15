@@ -89,6 +89,26 @@
     {
       "company": "Hugging Face",
       "careers_url": "https://huggingface.co/jobs"
+    },
+    {
+      "company": "PhonePe",
+      "careers_url": "https://www.phonepe.com/careers/job-openings/"
+    },
+    {
+      "company": "PayPay India",
+      "careers_url": "https://paypay.co.in/career/"
+    },
+    {
+      "company": "Zeta",
+      "careers_url": "https://www.zeta.tech/in/careers/work-with-us"
+    },
+    {
+      "company": "PayU India",
+      "careers_url": "https://corporate.payu.in/careers"
+    },
+    {
+      "company": "PayGlocal",
+      "careers_url": "https://payglocal.in/careers"
     }
   ]
 }
