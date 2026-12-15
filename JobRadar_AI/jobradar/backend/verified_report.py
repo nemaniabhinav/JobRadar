@@ -17,6 +17,7 @@ from employer_discovery import discover, matches, source_for_url
 import jsearch_discovery
 import vacancy_history
 import unstop_discovery
+import preliminary_leads
 
 
 def plain(value):
@@ -324,15 +325,20 @@ def generate(registry=None):
                            verification_status="Verified employer and open vacancy")
                 accepted.append(row)
     audit = jsearch_discovery.collect()
-    jsearch_discovery.annotate(accepted, audit, source_for_url, vacancy_key)
     if vacancy_history.enabled():
         with main.db() as conn:
             accepted = vacancy_history.exclude_prior(conn, day, accepted, vacancy_key)
-        jsearch_discovery.annotate(accepted, audit, source_for_url, vacancy_key)
+    jsearch_discovery.annotate(accepted, audit, source_for_url, vacancy_key)
     accepted.sort(key=lambda row: (not india_location(row["location"]), row["discovery_source"] != "LinkedIn via JSearch"))
     unstop_audit = unstop_discovery.collect()
     if unstop_audit["status"] != "disabled":
         unstop_discovery.write_audit(main.REPORTS, day, unstop_audit)
+    if os.getenv('JOBRADAR_PRELIMINARY_ENABLED') == '1':
+        leads = preliminary_leads.build(day, audit, unstop_audit, accepted, published_in_window, india_location)
+        if vacancy_history.enabled():
+            with main.db() as conn:
+                leads = vacancy_history.exclude_prior(conn, day, leads, preliminary_leads.key)
+        preliminary_leads.write(main.REPORTS, day, leads)
     path = write_validated(day, accepted)
     if audit["status"] != "disabled":
         jsearch_discovery.write_audit(main.REPORTS, day, audit)
