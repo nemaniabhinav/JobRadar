@@ -38,11 +38,13 @@ def parse(payload, end=None):
         post=item.get("post")
         if not isinstance(post,dict):
             continue
-        ident=post_id(post.get("url") or item.get("url") or "")
+        ident=post_id(post.get("url") or item.get("url") or item.get("matched_url") or "")
         if not ident:
             continue
         excerpt=clean(post.get("text") or item.get("snippet"))
         if not HIRE.search(excerpt) or not INDIA.search(excerpt):
+            continue
+        if "post.published_at" in (item.get("approximate_fields") or []):
             continue
         stamp=clean(post.get("published_at"),100)
         try:
@@ -63,8 +65,10 @@ def collect(http_get=requests.get,end=None):
     if not key:
         return {"status":"missing SOCIALTAP_API_KEY","candidates":[]}
     try:
+        cutoff=end or datetime.now(timezone.utc)
+        query=f'"hiring" India {cutoff.strftime("%B %Y")}'
         response=http_get(URL,headers={"x-api-key":key},
-            params={"query":"hiring jobs internship India","country":"IN","fill":"false"},
+            params={"query":query,"country":"IN","fill":"false"},
             timeout=(5,60),allow_redirects=False)
         if response.status_code!=200:
             return {"status":f"HTTP {response.status_code}","candidates":[]}
