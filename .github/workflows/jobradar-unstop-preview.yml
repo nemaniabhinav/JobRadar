@@ -1,0 +1,48 @@
+name: JobRadar Unstop one-credit live preview
+on:
+  push:
+    branches: [jobradar-coverage-dec15]
+    paths: ['.github/workflows/jobradar-unstop-preview.yml']
+permissions:
+  contents: read
+concurrency:
+  group: jobradar-unstop-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - run: python -m unittest -v test_unstop_discovery
+      - name: Test existing key against provisional Unstop gateway mapping
+        env:
+          UNSTOP_ENABLED: '1'
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+        run: |
+          python - <<'PY'
+          from datetime import date
+          from pathlib import Path
+          import unstop_discovery as u
+          result=u.collect()
+          u.write_audit(Path("/tmp"),date.today(),result)
+          print("Provider reported total:", result.get("reported_total"))
+          print("Credits used:", result.get("credits_used"))
+          if result["status"] != "ok" or not result["candidates"]:
+              raise SystemExit("Unstop extraction not confirmed")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Unstop-discovery-audit
+          path: /tmp/unstop-audit-*.json
+          if-no-files-found: ignore
+          retention-days: 3

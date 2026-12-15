@@ -42,6 +42,22 @@ class EvidenceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     v.verified_rows("lever:example", employer)
 
+    def test_nontech_vacancy_not_excluded(self):
+        employer = dict(company="Example", official_careers_url="https://example.com/careers",
+                        reviewed_at=datetime.now(v.main.IST).isoformat(),
+                        board_evidence_url="https://jobs.lever.co/example")
+        records = [("Accountant", "India", "https://jobs.lever.co/example/1",
+                    "2026-12-15T10:00:00Z", "Bachelor degree required.")]
+        with patch.object(v, "board_records", return_value=records):
+            self.assertEqual(len(v.verified_rows("lever:example", employer)), 1)
+
+    def test_geography_does_not_assume_remote_india(self):
+        self.assertTrue(v.eligible_geography({"location": "Bengaluru"}))
+        self.assertFalse(v.eligible_geography({"location": "New York"}))
+        self.assertFalse(v.explicit_india_remote("Remote", "Work from anywhere."))
+        self.assertTrue(v.explicit_india_remote("Remote", "Work remotely from India."))
+        self.assertFalse(v.explicit_india_remote("Remote", "Work remotely from India. Applicants based in India are not eligible."))
+
     def test_incomplete_employer_evidence_is_rejected(self):
         with self.assertRaises(ValueError):
             v.verified_rows("lever:example", None)

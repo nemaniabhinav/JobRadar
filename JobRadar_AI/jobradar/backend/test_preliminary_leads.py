@@ -1,0 +1,26 @@
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+import preliminary_leads as p
+import verified_report as v
+
+class PreliminaryTests(unittest.TestCase):
+    def test_combines_distinct_india_leads_without_upgrading_evidence(self):
+        day=date(2026,12,15)
+        js={"candidates":[{"company":"Example","title":"Engineer","location":"India","country":"IN",
+            "status":"Unverified discovery candidate","reported_posted_utc":"2026-12-15T10:00:00Z",
+            "linkedin_links":["https://www.linkedin.com/jobs/view/123"]}]}
+        us={"candidates":[{"company":"Example","title":"Engineer","location":"India",
+            "url":"https://unstop.com/jobs/example-123","reported_approved_at":"2026-12-15T10:00:00Z"},
+            {"company":"Other","title":"Intern","location":"Delhi","url":"https://unstop.com/jobs/other-456",
+            "reported_approved_at":"2026-12-15T10:00:00Z"},
+            {"company":"Old","title":"Intern","location":"India","url":"https://unstop.com/jobs/old-789",
+            "reported_approved_at":"2026-12-01T10:00:00Z","reported_updated_at":"2026-12-15T10:00:00Z"}]}
+        rows=p.build(day,js,us,[],v.published_in_window,v.india_location)
+        self.assertEqual(len(rows),2)
+        self.assertTrue(all(r["status"]==p.STATUS for r in rows))
+        with tempfile.TemporaryDirectory() as tmp:
+            path=p.write(Path(tmp),day,rows)
+            self.assertEqual(p.read(path),rows)
+        self.assertEqual(len(p.build(day,js,us,[{"company":"Example","title":"Engineer","location":"India"}],v.published_in_window,v.india_location)),1)

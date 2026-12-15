@@ -11,19 +11,27 @@ import requests
 
 import main
 import verified_report as report
+import vacancy_history
+import preliminary_leads
+from openpyxl import load_workbook
 
 
-def message_for(path, sender, recipient, test_delivery=False):
+def message_for(path, sender, recipient, test_delivery=False, leads_path=None, verified_count=None, lead_count=0):
     msg = EmailMessage()
     msg["Subject"] = ("[TEST] " if test_delivery else "") + f"JobRadar daily verified report {path.stem}"
     msg["From"] = sender
     msg["To"] = recipient
     msg.set_content(("One-time delivery validation; no action required. " if test_delivery else "") +
                     "Attached is the single-sheet V3 report. Listings were checked "
-                    "against official employer ATS sources. Confirm eligibility with the employer.")
+                    "against official employer ATS sources. Confirm eligibility with the employer. " +
+                    (f"Verified vacancies: {verified_count}. " if verified_count is not None else "") +
+                    (f"A separate preliminary CSV contains {lead_count} unverified platform leads. "
+                     "These are not confirmed fresh or open vacancies; check each source before applying." if leads_path else ""))
     msg.add_attachment(path.read_bytes(), maintype="application",
                        subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        filename=path.name)
+    if leads_path:
+        msg.add_attachment(leads_path.read_bytes(), maintype="text", subtype="csv", filename=leads_path.name)
     return msg
 
 
@@ -34,16 +42,33 @@ def deliver(path, *, test_delivery=False):
     day = datetime.strptime(path.stem, "%d-%m-%Y").date()
     if day != datetime.now(main.IST).date():
         raise RuntimeError("Refusing to send a stale report")
-    report.validate_workbook(path, day)
+    verified_count = report.validate_workbook(path, day)
+    leads_path = preliminary_leads.path_for(path.parent,day)
+    leads = []
+    if os.getenv('JOBRADAR_PRELIMINARY_ENABLED') == '1' and leads_path.exists():
+        leads = preliminary_leads.read(leads_path)
+        if not all(report.published_in_window(row['reported_at'],day) for row in leads):
+            raise ValueError('Preliminary lead outside source-reported date window')
+    else:
+        leads_path = None
     use_resend = bool(os.getenv("RESEND_API_KEY"))
     required = ("DATABASE_URL", "REPORT_TO") if use_resend else ("DATABASE_URL", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "REPORT_TO")
     for key in required:
         if not os.environ.get(key):
             raise RuntimeError(f"Missing delivery configuration: {key}")
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256(path.read_bytes() + (leads_path.read_bytes() if leads_path else b'')).hexdigest()
     sender = (os.getenv("REPORT_FROM") or "JobRadar AI <onboarding@resend.dev>") if use_resend else os.environ["SMTP_USER"]
-    msg = message_for(path, sender, os.environ["REPORT_TO"], test_delivery)
+    msg = message_for(path, sender, os.environ["REPORT_TO"], test_delivery, leads_path, verified_count, len(leads))
     provider = "Resend" if use_resend else "SMTP"
+    use_history = vacancy_history.enabled() and not test_delivery
+    rows = []
+    if use_history:
+        workbook = load_workbook(path, read_only=True, data_only=True)
+        try:
+            rows = [dict(zip(report.HEADERS, values)) for values in
+                    workbook.active.iter_rows(min_row=2, values_only=True)]
+        finally:
+            workbook.close()
     # Claim a date durably before delivery. An ambiguous provider outcome must never be
     # auto-retried; an operator must reconcile it to avoid duplicate emails.
     with main.db() as conn:
@@ -61,6 +86,9 @@ def deliver(path, *, test_delivery=False):
                       "Daily V3 report already delivered; skipping duplicate email.")
                 return
             raise RuntimeError("Previous delivery outcome uncertain; manual reconciliation required")
+        if use_history:
+            vacancy_history.claim(conn, day, rows, report.vacancy_key)
+            vacancy_history.claim(conn, day, leads, preliminary_leads.key)
     # Failures before sending are safe to release; once send_message starts,
     # preserve the pending marker if anything is uncertain.
     started = False
@@ -71,8 +99,9 @@ def deliver(path, *, test_delivery=False):
                 "to": [os.environ["REPORT_TO"]],
                 "subject": str(msg["Subject"]),
                 "text": msg.get_body(preferencelist=("plain",)).get_content(),
-                "attachments": [{"filename": path.name,
-                                 "content": base64.b64encode(path.read_bytes()).decode("ascii")}],
+                "attachments": [{"filename": attachment.get_filename(),
+                                 "content": base64.b64encode(attachment.get_payload(decode=True)).decode("ascii")}
+                                for attachment in msg.iter_attachments()],
             }
             started = True
             response = requests.post(
@@ -105,6 +134,8 @@ def deliver(path, *, test_delivery=False):
             with main.db() as conn:
                 conn.execute(f"DELETE FROM {ledger} WHERE day = %s AND digest = %s AND status = 'pending'",
                              (day, digest))
+                if use_history:
+                    vacancy_history.release(conn, day)
         raise
 
 
