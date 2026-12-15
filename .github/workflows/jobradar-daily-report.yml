@@ -42,7 +42,7 @@ jobs:
         env:
           JSEARCH_ENABLED: ${{ vars.JSEARCH_ENABLED }}
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
-          RAPIDAPI_HOST: ${{ secrets.RAPIDAPI_HOST }}
+          RAPIDAPI_HOST: jsearch.p.rapidapi.com
         run: python daily_report.py
       - name: Independently validate artifact
         run: |
