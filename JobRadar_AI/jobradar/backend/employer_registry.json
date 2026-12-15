@@ -125,6 +125,26 @@
     {
       "company": "Druva",
       "careers_url": "https://www.druva.com/why-druva/explore/careers"
+    },
+    {
+      "company": "OneTrust",
+      "careers_url": "https://www.onetrust.com/careers/all-jobs/"
+    },
+    {
+      "company": "Celonis",
+      "careers_url": "https://careers.celonis.com/"
+    },
+    {
+      "company": "Scopely",
+      "careers_url": "https://careers.scopely.com/us/en"
+    },
+    {
+      "company": "Ethos",
+      "careers_url": "https://www.ethos.com/careers"
+    },
+    {
+      "company": "Cleo",
+      "careers_url": "https://www.cleo.com/careers-US"
     }
   ]
 }

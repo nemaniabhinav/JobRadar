@@ -14,6 +14,18 @@ class EvidenceTests(unittest.TestCase):
         with patch.object(v.main, "get", return_value={"jobs":[{"title":"Accountant","location":"India","jobUrl":"https://jobs.ashbyhq.com/example/123","publishedAt":"2026-12-15T10:00:00Z","descriptionPlain":"Bachelor degree"}]}):
             self.assertIsNone(v.board_records("ashby:example")[0][3])
 
+    def test_greenhouse_detail_requires_original_date(self):
+        now=datetime.now(v.main.IST).isoformat()
+        base={"id":123,"title":"Accountant","location":{"name":"India"},"absolute_url":"https://job-boards.greenhouse.io/acme/jobs/123","content":"Bachelor degree required.","updated_at":now}
+        detail=dict(base,first_published=now)
+        with patch.object(v.main,"get",side_effect=[{"jobs":[base]},detail]) as get:
+            self.assertEqual(v.board_records("greenhouse:acme")[0][3],now)
+            self.assertEqual(get.call_count,2)
+        with patch.object(v.main,"get",side_effect=[{"jobs":[base]},base]):
+            self.assertEqual(v.board_records("greenhouse:acme"),[])
+        with patch.object(v.main,"get",return_value={"jobs":[dict(detail,application_deadline="2000-01-01T00:00:00Z")]}):
+            self.assertEqual(v.board_records("greenhouse:acme"),[])
+
     def test_missing_evidence(self):
         self.assertEqual(v.extract_evidence("Join our team.")["eligibility"], "Not disclosed")
 

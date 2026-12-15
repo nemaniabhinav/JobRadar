@@ -41,8 +41,52 @@ def board_records(source):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", board):
         raise ValueError("Invalid board")
     if kind == "greenhouse":
-        data = main.get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs?content=true")["jobs"]
-        return [(j["title"], j["location"]["name"], j["absolute_url"], j.get("first_published"), j.get("content")) for j in data]
+        endpoint = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs"
+        data = main.get(endpoint + "?content=true")["jobs"]
+        result = []
+        day = datetime.now(main.IST).date()
+        start = datetime.combine(day, datetime.min.time(), tzinfo=main.IST) + timedelta(hours=18) - timedelta(days=1)
+        for j in data:
+            posted = j.get("first_published")
+            location = (j.get("location") or {}).get("name")
+            content = j.get("content")
+            # The list endpoint can omit first_published. The documented detail
+            # endpoint supplies it. updated_at is a cost-saving prefilter ONLY.
+            if not posted:
+                try:
+                    modified = datetime.fromisoformat(j.get("updated_at","").replace("Z","+00:00"))
+                    if modified.tzinfo is None or modified < start:
+                        continue
+                except (ValueError,TypeError,AttributeError):
+                    continue
+                if not (india_location(location) or explicit_india_remote(location,content)):
+                    continue
+                ident = str(j.get("id") or "")
+                if not ident.isdigit():
+                    continue
+                try:
+                    detail = main.get(endpoint + "/" + ident)
+                except Exception as exc:
+                    print("Greenhouse detail unavailable:", type(exc).__name__)
+                    continue
+                if str(detail.get("id")) != ident:
+                    continue
+                posted = detail.get("first_published")
+                j = detail
+                location = (j.get("location") or {}).get("name")
+                content = j.get("content")
+            if not posted:
+                continue
+            deadline = j.get("application_deadline")
+            if deadline:
+                try:
+                    closes = datetime.fromisoformat(deadline.replace("Z","+00:00"))
+                    if closes.tzinfo is None or closes <= datetime.now(main.IST):
+                        continue
+                except (ValueError,TypeError,AttributeError):
+                    continue
+            result.append((j.get("title"),location,j.get("absolute_url"),posted,content))
+        return result
     if kind == "lever":
         data = main.get(f"https://api.lever.co/v0/postings/{board}?mode=json")
         return [(j["text"], j.get("categories", {}).get("location"), j["hostedUrl"], None,
