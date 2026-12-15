@@ -16,6 +16,7 @@ import main
 from employer_discovery import discover, matches, source_for_url
 import jsearch_discovery
 import vacancy_history
+import unstop_discovery
 
 
 def plain(value):
@@ -329,6 +330,9 @@ def generate(registry=None):
             accepted = vacancy_history.exclude_prior(conn, day, accepted, vacancy_key)
         jsearch_discovery.annotate(accepted, audit, source_for_url, vacancy_key)
     accepted.sort(key=lambda row: (not india_location(row["location"]), row["discovery_source"] != "LinkedIn via JSearch"))
+    unstop_audit = unstop_discovery.collect()
+    if unstop_audit["status"] != "disabled":
+        unstop_discovery.write_audit(main.REPORTS, day, unstop_audit)
     path = write_validated(day, accepted)
     if audit["status"] != "disabled":
         jsearch_discovery.write_audit(main.REPORTS, day, audit)
