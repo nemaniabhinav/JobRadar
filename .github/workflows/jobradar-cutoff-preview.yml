@@ -54,3 +54,5 @@ jobs:
             /tmp/jobradar-coverage-preview/coverage-audit-*.json
           retention-days: 3
           if-no-files-found: ignore
+
+# Re-run after coverage diagnostics compatibility fix.
