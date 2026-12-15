@@ -31,6 +31,8 @@ jobs:
       - name: Generate and validate real daily V3 workbook
         env:
           JSEARCH_ENABLED: ${{ vars.JSEARCH_ENABLED }}
+          JOBRADAR_HISTORY_ENABLED: '1'
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           RAPIDAPI_HOST: jsearch.p.rapidapi.com
         run: python daily_report.py
