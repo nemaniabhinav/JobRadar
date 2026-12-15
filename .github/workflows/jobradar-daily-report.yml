@@ -41,6 +41,8 @@ jobs:
       - name: Generate and validate real daily V3 workbook
         env:
           JSEARCH_ENABLED: ${{ vars.JSEARCH_ENABLED }}
+          JOBRADAR_HISTORY_ENABLED: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           RAPIDAPI_HOST: jsearch.p.rapidapi.com
         run: python daily_report.py
@@ -72,6 +74,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          JOBRADAR_HISTORY_ENABLED: '1'
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           REPORT_FROM: ${{ vars.REPORT_FROM }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
