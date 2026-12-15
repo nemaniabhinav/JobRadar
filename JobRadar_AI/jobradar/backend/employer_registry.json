@@ -145,6 +145,34 @@
     {
       "company": "Cleo",
       "careers_url": "https://www.cleo.com/careers-US"
+    },
+    {
+      "company": "Glean",
+      "careers_url": "https://www.glean.com/careers"
+    },
+    {
+      "company": "ClearView Healthcare Partners",
+      "careers_url": "https://clearviewhcp.com/careers/"
+    },
+    {
+      "company": "Arcesium",
+      "careers_url": "https://www.arcesium.com/careers"
+    },
+    {
+      "company": "Truecaller",
+      "careers_url": "https://www.truecaller.com/careers/jobs"
+    },
+    {
+      "company": "New Relic",
+      "careers_url": "https://newrelic.com/careers"
+    },
+    {
+      "company": "Meesho",
+      "careers_url": "https://www.meesho.io/jobs"
+    },
+    {
+      "company": "Nestlé India",
+      "careers_url": "https://www.nestle.in/jobs"
     }
   ]
 }
