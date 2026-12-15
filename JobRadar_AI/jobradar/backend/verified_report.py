@@ -367,7 +367,7 @@ def generate(registry=None):
         try:
             rows = verified_rows(source, employer)
             candidates.extend(rows)
-            coverage.append({'source':source,'company':employer['company'],'eligible_evidence_rows':len(rows),'original_window_rows':sum(published_in_window(r.get('posted'),day) for r in rows),'india_eligible_window_rows':sum(published_in_window(r.get('posted'),day) and eligible_geography(r) for r in rows)})
+            coverage.append({'source':source,'company':employer.get('company',source),'eligible_evidence_rows':len(rows),'original_window_rows':sum(published_in_window(r.get('posted'),day) for r in rows),'india_eligible_window_rows':sum(published_in_window(r.get('posted'),day) and eligible_geography(r) for r in rows)})
         except Exception as exc:
             failures.append(f"{source}: {type(exc).__name__}")
     if os.getenv('JOBRADAR_COVERAGE_AUDIT') == '1':
