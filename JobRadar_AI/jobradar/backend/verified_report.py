@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import main
 from employer_discovery import discover, matches, source_for_url
 import jsearch_discovery
+import vacancy_history
 
 
 def plain(value):
@@ -237,6 +238,8 @@ def validate_workbook(path, day, expected_count=None):
                 raise ValueError("Unverified eligibility")
             if any(isinstance(value, str) and value.startswith("=") for value in values):
                 raise ValueError("Unexpected spreadsheet formula")
+            if not published_in_window(row.get("posted"), day):
+                raise ValueError("Missing or out-of-window original posting timestamp")
             key = vacancy_key(row)
             if key in seen:
                 raise ValueError("Duplicate workbook vacancy")
@@ -321,6 +324,10 @@ def generate(registry=None):
                 accepted.append(row)
     audit = jsearch_discovery.collect()
     jsearch_discovery.annotate(accepted, audit, source_for_url, vacancy_key)
+    if vacancy_history.enabled():
+        with main.db() as conn:
+            accepted = vacancy_history.exclude_prior(conn, day, accepted, vacancy_key)
+        jsearch_discovery.annotate(accepted, audit, source_for_url, vacancy_key)
     accepted.sort(key=lambda row: (not india_location(row["location"]), row["discovery_source"] != "LinkedIn via JSearch"))
     path = write_validated(day, accepted)
     if audit["status"] != "disabled":
