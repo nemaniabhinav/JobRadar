@@ -1,0 +1,56 @@
+name: JobRadar coverage and cutoff preview
+on:
+  push:
+    branches: [jobradar-cutoff-coverage-dec15]
+    paths: ['.github/workflows/jobradar-cutoff-preview.yml']
+permissions:
+  contents: read
+concurrency:
+  group: jobradar-cutoff-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      REPORT_DIR: /tmp/jobradar-coverage-preview
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability test_jsearch_discovery test_unstop_discovery test_preliminary_leads test_socialtap_discovery
+      - name: Verify live employer coverage without paid API calls or email
+        env:
+          JSEARCH_ENABLED: '0'
+          UNSTOP_ENABLED: '0'
+          SOCIALTAP_ENABLED: '0'
+          JOBRADAR_HISTORY_ENABLED: '1'
+          JOBRADAR_COVERAGE_AUDIT: '1'
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python daily_report.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          path=Path("/tmp/jobradar-coverage-preview")
+          audit=json.loads(next(path.glob("coverage-audit-*.json")).read_text())
+          print("Board count:",audit["board_count"])
+          for row in audit["boards"]:
+              print(row["source"],"evidence rows",row["eligible_evidence_rows"],"original window",row["original_window_rows"],"India eligible",row["india_eligible_window_rows"])
+          print("Board failures:",len(audit["failures"]))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Coverage-and-cutoff-preview
+          path: |
+            /tmp/jobradar-coverage-preview/*.xlsx
+            /tmp/jobradar-coverage-preview/coverage-audit-*.json
+          retention-days: 3
+          if-no-files-found: ignore
