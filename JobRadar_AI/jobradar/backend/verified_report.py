@@ -18,6 +18,7 @@ import jsearch_discovery
 import vacancy_history
 import unstop_discovery
 import preliminary_leads
+import socialtap_discovery
 
 
 def plain(value):
@@ -48,7 +49,8 @@ def board_records(source):
                  (j.get("descriptionPlain") or "") + "\n" + "\n".join(x.get("content", "") for x in j.get("lists", []))) for j in data]
     if kind == "ashby":
         data = main.get(f"https://api.ashbyhq.com/posting-api/job-board/{board}")
-        return [(j["title"], j.get("location"), j["jobUrl"], j.get("publishedAt"), j.get("descriptionHtml") or j.get("descriptionPlain")) for j in data["jobs"] if j.get("isListed") is not False]
+        # Public Ashby publishedAt means LAST publication, not original publication.
+        return [(j["title"], j.get("location"), j["jobUrl"], None, j.get("descriptionHtml") or j.get("descriptionPlain")) for j in data["jobs"] if j.get("isListed") is not False]
     if kind == "smartrecruiters":
         endpoint = f"https://api.smartrecruiters.com/v1/companies/{board}/postings"
         offset = 0
@@ -334,7 +336,12 @@ def generate(registry=None):
     if unstop_audit["status"] != "disabled":
         unstop_discovery.write_audit(main.REPORTS, day, unstop_audit)
     if os.getenv('JOBRADAR_PRELIMINARY_ENABLED') == '1':
-        leads = preliminary_leads.build(day, audit, unstop_audit, accepted, published_in_window, india_location)
+        cutoff = datetime.combine(day, datetime.min.time(), tzinfo=main.IST) + timedelta(hours=18)
+        social_audit = socialtap_discovery.collect(end=cutoff)
+        if social_audit['status'] != 'disabled':
+            socialtap_discovery.write_audit(main.REPORTS, day, social_audit)
+        print('SocialTap status:',social_audit['status'],'; hiring post leads:',len(social_audit['candidates']))
+        leads = preliminary_leads.build(day, audit, unstop_audit, accepted, published_in_window, india_location, socialtap=social_audit)
         if vacancy_history.enabled():
             with main.db() as conn:
                 leads = vacancy_history.exclude_prior(conn, day, leads, preliminary_leads.key)

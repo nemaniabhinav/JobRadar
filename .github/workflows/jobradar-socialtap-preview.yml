@@ -1,0 +1,49 @@
+name: JobRadar public hiring posts one-credit preview
+on:
+  push:
+    branches: [jobradar-socialtap-dec15]
+    paths: ['.github/workflows/jobradar-socialtap-preview.yml']
+permissions:
+  contents: read
+concurrency:
+  group: jobradar-socialtap-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - run: python -m unittest -v test_socialtap_discovery
+      - name: Test public post index with stored key
+        env:
+          SOCIALTAP_ENABLED: '1'
+          SOCIALTAP_API_KEY: ${{ secrets.SOCIALTAP_API_KEY }}
+        run: |
+          python - <<'PY'
+          import socialtap_discovery as s
+          from pathlib import Path
+          from datetime import datetime, timezone
+          result=s.collect()
+          s.write_audit(Path("/tmp"),datetime.now(timezone.utc).date(),result)
+          for key in ("status","returned_posts","credits_charged","credits_remaining"):
+              print(key+":",result.get(key))
+          print("Fresh India-related hiring post leads:",len(result["candidates"]))
+          if result["status"]!="ok":
+              raise SystemExit("Post search API not confirmed")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SocialTap-hiring-posts-audit
+          path: /tmp/socialtap-audit-*.json
+          if-no-files-found: ignore
+          retention-days: 3

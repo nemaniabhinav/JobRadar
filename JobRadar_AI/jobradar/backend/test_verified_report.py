@@ -10,6 +10,10 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(r["salary"], "Salary INR 50000.")
         self.assertEqual(r["deadline"], "Not disclosed")
 
+    def test_ashby_last_publication_is_not_original_date(self):
+        with patch.object(v.main, "get", return_value={"jobs":[{"title":"Accountant","location":"India","jobUrl":"https://jobs.ashbyhq.com/example/123","publishedAt":"2026-12-15T10:00:00Z","descriptionPlain":"Bachelor degree"}]}):
+            self.assertIsNone(v.board_records("ashby:example")[0][3])
+
     def test_missing_evidence(self):
         self.assertEqual(v.extract_evidence("Join our team.")["eligibility"], "Not disclosed")
 

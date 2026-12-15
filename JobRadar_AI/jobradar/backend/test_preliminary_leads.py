@@ -24,3 +24,15 @@ class PreliminaryTests(unittest.TestCase):
             path=p.write(Path(tmp),day,rows)
             self.assertEqual(p.read(path),rows)
         self.assertEqual(len(p.build(day,js,us,[{"company":"Example","title":"Engineer","location":"India"}],v.published_in_window,v.india_location)),1)
+
+    def test_socialtap_announcement_is_not_verified_vacancy(self):
+        day=date(2026,12,15)
+        empty={"candidates":[]}
+        post={"id":"123","url":"https://www.linkedin.com/feed/update/urn:li:activity:123","published_at":"2026-12-15T10:00:00Z"}
+        rows=p.build(day,empty,empty,[],v.published_in_window,v.india_location,socialtap={"candidates":[post,post]})
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["company"],"Not confirmed")
+        self.assertIn("NOT vacancy",rows[0]["timestamp_kind"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path=p.write(Path(tmp),day,rows)
+            self.assertEqual(p.read(path),rows)
