@@ -1,0 +1,85 @@
+name: JobRadar verification improvement and combined email test
+on:
+  push:
+    branches: [jobradar-verification-dec15]
+    paths: ['.github/workflows/jobradar-verification-preview.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: jobradar-verification-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      REPORT_DIR: /tmp/jobradar-verification-preview
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability test_jsearch_discovery test_unstop_discovery test_preliminary_leads test_socialtap_discovery
+      - name: Live employer verification without spending API credits
+        env:
+          JSEARCH_ENABLED: '0'
+          UNSTOP_ENABLED: '0'
+          SOCIALTAP_ENABLED: '0'
+          JOBRADAR_HISTORY_ENABLED: '1'
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python daily_report.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JobRadar-expanded-verified-preview
+          path: /tmp/jobradar-verification-preview/*.xlsx
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/download-artifact@v4
+        with:
+          name: JobRadar-SocialTap-Combined-Preview
+          path: /tmp/jobradar-combined-delivery-test
+          github-token: ${{ github.token }}
+          run-id: '49582479942'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Combined-Discovery-Audit
+          path: /tmp/jobradar-combined-delivery-test
+          github-token: ${{ github.token }}
+          run-id: '49582479942'
+      - name: Validate actual combined report attachments and test delivery
+        env:
+          JOBRADAR_DELIVERY_TEST: '1'
+          JOBRADAR_PRELIMINARY_ENABLED: '1'
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          REPORT_FROM: ${{ vars.REPORT_FROM }}
+          REPORT_TO: ${{ secrets.REPORT_TO }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from datetime import datetime
+          import main
+          import daily_report
+          import preliminary_leads
+          import verified_report
+          directory=Path("/tmp/jobradar-combined-delivery-test")
+          day=datetime.now(main.IST).date()
+          files=list(directory.rglob(day.strftime("%d-%m-%Y")+".xlsx"))
+          leads=list(directory.rglob("PRELIMINARY-leads-"+day.isoformat()+".csv"))
+          assert len(files)==len(leads)==1
+          assert files[0].parent==leads[0].parent
+          print("Combined verified rows:",verified_report.validate_workbook(files[0],day))
+          print("Combined preliminary rows:",len(preliminary_leads.read(leads[0])))
+          daily_report.deliver(files[0],test_delivery=True)
+          PY
