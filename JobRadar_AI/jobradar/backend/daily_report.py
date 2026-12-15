@@ -11,6 +11,8 @@ import requests
 
 import main
 import verified_report as report
+import vacancy_history
+from openpyxl import load_workbook
 
 
 def message_for(path, sender, recipient, test_delivery=False):
@@ -44,6 +46,15 @@ def deliver(path, *, test_delivery=False):
     sender = (os.getenv("REPORT_FROM") or "JobRadar AI <onboarding@resend.dev>") if use_resend else os.environ["SMTP_USER"]
     msg = message_for(path, sender, os.environ["REPORT_TO"], test_delivery)
     provider = "Resend" if use_resend else "SMTP"
+    use_history = vacancy_history.enabled() and not test_delivery
+    rows = []
+    if use_history:
+        workbook = load_workbook(path, read_only=True, data_only=True)
+        try:
+            rows = [dict(zip(report.HEADERS, values)) for values in
+                    workbook.active.iter_rows(min_row=2, values_only=True)]
+        finally:
+            workbook.close()
     # Claim a date durably before delivery. An ambiguous provider outcome must never be
     # auto-retried; an operator must reconcile it to avoid duplicate emails.
     with main.db() as conn:
@@ -61,6 +72,8 @@ def deliver(path, *, test_delivery=False):
                       "Daily V3 report already delivered; skipping duplicate email.")
                 return
             raise RuntimeError("Previous delivery outcome uncertain; manual reconciliation required")
+        if use_history:
+            vacancy_history.claim(conn, day, rows, report.vacancy_key)
     # Failures before sending are safe to release; once send_message starts,
     # preserve the pending marker if anything is uncertain.
     started = False
@@ -105,6 +118,8 @@ def deliver(path, *, test_delivery=False):
             with main.db() as conn:
                 conn.execute(f"DELETE FROM {ledger} WHERE day = %s AND digest = %s AND status = 'pending'",
                              (day, digest))
+                if use_history:
+                    vacancy_history.release(conn, day)
         raise
 
 
