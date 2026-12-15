@@ -26,11 +26,14 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
-      - run: python -m py_compile verified_report.py daily_report.py employer_discovery.py jsearch_discovery.py
-      - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability test_jsearch_discovery
+      - run: python -m py_compile verified_report.py daily_report.py employer_discovery.py jsearch_discovery.py unstop_discovery.py preliminary_leads.py vacancy_history.py
+      - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability test_jsearch_discovery test_unstop_discovery test_preliminary_leads
       - name: Generate and validate real daily V3 workbook
         env:
           JSEARCH_ENABLED: ${{ vars.JSEARCH_ENABLED }}
+          UNSTOP_ENABLED: '1'
+          JOBRADAR_PRELIMINARY_ENABLED: '1'
+          JSEARCH_PAGES: '1'
           JOBRADAR_HISTORY_ENABLED: '1'
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
@@ -56,7 +59,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: JSearch-Discovery-Audit
-          path: /tmp/jobradar-daily-v3/jsearch-audit-*.json
+          name: Combined-Discovery-Audit
+          path: |
+            /tmp/jobradar-daily-v3/jsearch-audit-*.json
+            /tmp/jobradar-daily-v3/unstop-audit-*.json
+            /tmp/jobradar-daily-v3/PRELIMINARY-leads-*.csv
           if-no-files-found: ignore
           retention-days: 14
