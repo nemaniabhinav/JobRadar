@@ -30,9 +30,15 @@ class JSearchTests(unittest.TestCase):
     def test_unsafe_host_rejected(self):
         get=Mock()
         with patch.dict(os.environ,{"JSEARCH_ENABLED":"1","RAPIDAPI_KEY":"mock","RAPIDAPI_HOST":"evil.example"}):
-            self.assertEqual(j.collect(get)["status"],"missing or invalid configuration")
+            self.assertEqual(j.collect(get)["status"],"invalid RAPIDAPI_HOST")
         get.assert_not_called()
         self.assertFalse(j.is_linkedin("https://linkedin.com.evil.example/jobs/view/123"))
+
+    def test_missing_key_uses_no_credits(self):
+        get=Mock()
+        with patch.dict(os.environ,{"JSEARCH_ENABLED":"1","RAPIDAPI_KEY":" ","RAPIDAPI_HOST":j.HOST}):
+            self.assertEqual(j.collect(get)["status"],"missing RAPIDAPI_KEY")
+        get.assert_not_called()
 
     def test_rate_limit_no_retry(self):
         get=Mock()
