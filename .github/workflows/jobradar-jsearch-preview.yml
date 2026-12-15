@@ -1,7 +1,7 @@
-name: JobRadar JSearch verified workbook preview
+name: JobRadar expanded coverage workbook preview
 on:
   push:
-    branches: [jsearch-integration-dec15]
+    branches: [jobradar-coverage-dec15]
     paths: ['.github/workflows/jobradar-jsearch-preview.yml']
 permissions:
   contents: read
