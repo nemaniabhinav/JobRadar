@@ -1,7 +1,7 @@
 import os
 import tempfile
 import unittest
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -11,10 +11,10 @@ import daily_report as d
 
 
 class ReliabilityTests(unittest.TestCase):
-    def row(self, url="https://job-boards.greenhouse.io/anthropic/jobs/123"):
+    def row(self, url="https://job-boards.greenhouse.io/anthropic/jobs/123", day=None):
         return dict(company="Anthropic", title="Software Engineer", location="India",
                     url=url, source="greenhouse:anthropic", eligibility="Bachelor degree",
-                    posted=datetime.now(v.main.IST).replace(hour=17,minute=0,second=0,microsecond=0).isoformat(),
+                    posted=(datetime.combine(day or datetime.now(v.main.IST).date(), datetime.min.time(), tzinfo=v.main.IST) + timedelta(hours=17)).isoformat(),
                     deadline="Not disclosed", employer_evidence_url="https://www.anthropic.com/careers/jobs",
                     verified_at=datetime.now(v.main.IST).isoformat(),
                     verification_status="Verified employer and open vacancy")
@@ -30,6 +30,33 @@ class ReliabilityTests(unittest.TestCase):
         day = date(2026,12,15)
         for value, expected in [("2026-12-14T12:30:00Z", True), ("2026-12-14T12:29:59Z", False), ("2026-12-15T12:29:59Z", True), ("2026-12-15T12:30:00Z", False), ("2026-12-15", False), (None, False)]:
             self.assertEqual(v.published_in_window(value, day), expected)
+
+    def test_workbook_rejects_missing_naive_and_old_timestamp(self):
+        day = date(2026,12,15)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(v.main,"REPORTS",Path(tmp)):
+            for timestamp in (None, "2026-12-15", "2026-12-14T12:29:59Z", "2026-12-15T12:30:00Z"):
+                row = self.row(day=day)
+                row["posted"] = timestamp
+                with self.assertRaisesRegex(ValueError, "posting timestamp"):
+                    v.write_validated(day,[row])
+
+    def test_history_filters_prior_day_and_canonicalizes_alias(self):
+        import vacancy_history as h
+        day = date(2026,12,15)
+        first = self.row()
+        alias = self.row("https://boards.greenhouse.io/anthropic/jobs/123?utm_source=x")
+        self.assertEqual(h.identity(first,v.vacancy_key),h.identity(alias,v.vacancy_key))
+        conn = Mock()
+        conn.execute.return_value.fetchone.side_effect = [{"report_day":date(2026,12,14)}, None]
+        other = self.row("https://boards.greenhouse.io/anthropic/jobs/124")
+        self.assertEqual(h.exclude_prior(conn,day,[alias,other],v.vacancy_key),[other])
+
+    def test_history_claim_rejects_conflict(self):
+        import vacancy_history as h
+        conn = Mock()
+        conn.execute.return_value.fetchone.return_value = None
+        with self.assertRaisesRegex(RuntimeError,"already claimed"):
+            h.claim(conn,date(2026,12,15),[self.row()],v.vacancy_key)
 
     def test_duplicate_provider_aliases_and_tracking(self):
         rows = [self.row(), self.row("https://boards.greenhouse.io/anthropic/jobs/123?utm_source=x"),
@@ -73,7 +100,7 @@ class ReliabilityTests(unittest.TestCase):
     def test_workbook_roundtrip_and_atomic_recovery(self):
         day = date(2026,12,13)
         with tempfile.TemporaryDirectory() as tmp, patch.object(v.main,"REPORTS",Path(tmp)):
-            path = v.write_validated(day,[self.row()])
+            path = v.write_validated(day,[self.row(day=day)])
             self.assertEqual(v.validate_workbook(path,day,1),1)
             before = path.read_bytes()
             with patch.object(v,"validate_workbook",side_effect=ValueError("bad")):
@@ -101,7 +128,7 @@ class ReliabilityTests(unittest.TestCase):
 
     def test_delivery_attachment(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(v.main,"REPORTS",Path(tmp)):
-            path=v.write_validated(date(2026,12,13),[self.row()])
+            path=v.write_validated(date(2026,12,13),[self.row(day=date(2026,12,13))])
             msg=d.message_for(path,"sender@example.org","recipient@example.org")
             self.assertEqual(next(msg.iter_attachments()).get_payload(decode=True),path.read_bytes())
 
