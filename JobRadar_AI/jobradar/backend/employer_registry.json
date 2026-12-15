@@ -56,7 +56,7 @@
     },
     {
       "company": "Razorpay",
-      "careers_url": "https://razorpay.com/jobs/"
+      "careers_url": "https://razorpay.com/careers/"
     },
     {
       "company": "Postman",
@@ -193,6 +193,22 @@
     {
       "company": "Quince",
       "careers_url": "https://www.quince.com/careers"
+    },
+    {
+      "company": "Spaulding Ridge",
+      "careers_url": "https://spauldingridge.com/about-us/open-positions"
+    },
+    {
+      "company": "66degrees",
+      "careers_url": "https://www.66degrees.com/careers"
+    },
+    {
+      "company": "HackerRank",
+      "careers_url": "https://www.hackerrank.com/careers"
+    },
+    {
+      "company": "Instawork",
+      "careers_url": "https://www.instawork.com/careers"
     }
   ]
 }

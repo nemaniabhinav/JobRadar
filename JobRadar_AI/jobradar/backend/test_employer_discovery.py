@@ -92,5 +92,22 @@ class EmployerDiscoveryTests(unittest.TestCase):
         self.assertIsNone(source_for_url("https://jobs.lever.co:444/acme"))
 
 
+    def test_greenhouse_embed_uses_explicit_board_token(self):
+        url = "https://boards.greenhouse.io/embed/job_board?for=acme-team"
+        self.assertEqual(source_for_url(url), "greenhouse:acme-team")
+        self.assertTrue(matches(url, "greenhouse:acme-team"))
+        response = Mock(status_code=200, text=f'<iframe src="{url}"></iframe>')
+        self.assertEqual(list(discover([("Acme", "https://acme.example/careers")],
+                                        http_get=Mock(return_value=response))),
+                         ["greenhouse:acme-team"])
+
+    def test_greenhouse_embed_missing_or_ambiguous_token_is_rejected(self):
+        base = "https://boards.greenhouse.io/embed/job_board"
+        for url in (base, base+"?for=", base+"?for=acme&for=other",
+                    base+"?for=../other", base+"?for=internal",
+                    "https://boards.greenhouse.io/embed/job_app?token=123"):
+            with self.subTest(url=url):
+                self.assertIsNone(source_for_url(url))
+
 if __name__ == "__main__":
     unittest.main()
