@@ -1,0 +1,63 @@
+name: JobRadar one-time early preview email
+on:
+  push:
+    branches: [jobradar-early-report-dec16]
+    paths: ['.github/workflows/jobradar-early-preview-email.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: jobradar-one-time-early-preview-dec16
+  cancel-in-progress: false
+jobs:
+  send-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: JobRadar-Early-Qualification
+          path: /tmp/jobradar-authorized-early-preview
+          run-id: 49745965422
+          github-token: ${{ github.token }}
+      - name: Validate exact approved preview
+        run: |
+          python - <<'PY'
+          import json
+          from datetime import datetime
+          from pathlib import Path
+          import verified_report
+          import preliminary_leads
+          root=Path("/tmp/jobradar-authorized-early-preview")
+          files=list(root.glob("*.xlsx"))
+          assert len(files)==1 and files[0].name=="16-12-2026.xlsx", files
+          day=datetime.strptime(files[0].stem,"%d-%m-%Y").date()
+          assert verified_report.validate_workbook(files[0],day)==0
+          result=json.loads((root/"qualification.json").read_text())
+          assert result["verified_count"]==0 and result["qualifies"] is False
+          leads=preliminary_leads.read(preliminary_leads.path_for(root,day))
+          assert len(leads)==7
+          print("Validated exact preview: zero verified vacancies; seven separate unverified leads")
+          PY
+      - name: Send user-authorized one-time preview using isolated ledger
+        env:
+          JOBRADAR_DELIVERY_TEST: '1'
+          JOBRADAR_HISTORY_ENABLED: '0'
+          JOBRADAR_PRELIMINARY_ENABLED: '1'
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          REPORT_FROM: ${{ vars.REPORT_FROM }}
+          REPORT_TO: ${{ secrets.REPORT_TO }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+        run: python daily_report.py --test-delivery /tmp/jobradar-authorized-early-preview/16-12-2026.xlsx
