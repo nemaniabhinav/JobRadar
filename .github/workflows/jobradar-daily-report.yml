@@ -3,6 +3,8 @@ on:
   schedule:
     # 18:00 Asia/Kolkata = 12:30 UTC; active only after approved promotion.
     - cron: "30 12 * * *"
+    # Recovery opportunity if the primary scheduled execution is missing or fails.
+    - cron: "55 12 * * *"
   workflow_dispatch:
   push:
     branches: [jobradar-v2]
@@ -19,8 +21,29 @@ concurrency:
   group: jobradar-daily-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  reporting-window:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.clock.outputs.ready }}
+    steps:
+      - name: Check reporting window before collecting jobs
+        id: clock
+        run: |
+          python3 - <<'PY'
+          import os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          now = datetime.now(ZoneInfo("Asia/Kolkata"))
+          ready = now.hour >= 18
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"ready={str(ready).lower()}\n")
+          print(f"IST clock: {now.isoformat()}; reporting window open: {ready}")
+          if not ready:
+              print("Early trigger: skipping collection and delivery without using API credits.")
+          PY
   daily-report:
-    if: github.ref == 'refs/heads/jobradar-v2' || github.ref == 'refs/heads/main'
+    needs: reporting-window
+    if: needs.reporting-window.outputs.ready == 'true' && (github.ref == 'refs/heads/jobradar-v2' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -38,7 +61,33 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m py_compile verified_report.py daily_report.py employer_discovery.py jsearch_discovery.py unstop_discovery.py preliminary_leads.py vacancy_history.py socialtap_discovery.py
       - run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability test_jsearch_discovery test_unstop_discovery test_preliminary_leads test_socialtap_discovery
+      - name: Check delivery ledger before spending API credits
+        id: delivery-check
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PRODUCTION: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
+        run: |
+          python - <<'PY'
+          import os
+          import main
+          from verified_report import assert_reporting_cutoff
+          day = assert_reporting_cutoff()
+          needed = True
+          if os.environ["PRODUCTION"] == "1":
+              with main.db() as conn:
+                  exists = conn.execute("SELECT to_regclass('v3_delivery') IS NOT NULL AS present").fetchone()
+                  if exists["present"]:
+                      row = conn.execute("SELECT status FROM v3_delivery WHERE day = %s", (day,)).fetchone()
+                      if row and row["status"] == "sent":
+                          print("Daily delivery ledger already marked sent; skipping collection and duplicate email.")
+                          needed = False
+                      elif row:
+                          raise RuntimeError("Previous delivery outcome uncertain; manual reconciliation required")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"needed={str(needed).lower()}\n")
+          PY
       - name: Generate and validate real daily V3 workbook
+        if: steps.delivery-check.outputs.needed == 'true'
         env:
           JSEARCH_ENABLED: ${{ vars.JSEARCH_ENABLED }}
           JOBRADAR_ENFORCE_CUTOFF: '1'
@@ -54,6 +103,7 @@ jobs:
           RAPIDAPI_HOST: jsearch.p.rapidapi.com
         run: python daily_report.py
       - name: Independently validate artifact
+        if: steps.delivery-check.outputs.needed == 'true'
         run: |
           python - <<'PY'
           from datetime import datetime
@@ -65,13 +115,14 @@ jobs:
           print("Verified daily rows:", validate_workbook(files[0], day))
           PY
       - uses: actions/upload-artifact@v4
+        if: steps.delivery-check.outputs.needed == 'true'
         with:
           name: JobRadar-Daily-V3
           path: /tmp/jobradar-daily-v3/*.xlsx
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.delivery-check.outputs.needed == 'true'
         with:
           name: Combined-Discovery-Audit
           path: |
@@ -83,7 +134,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Deliver verified daily report (production only)
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: steps.delivery-check.outputs.needed == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           JOBRADAR_HISTORY_ENABLED: '1'
