@@ -209,6 +209,14 @@
     {
       "company": "Instawork",
       "careers_url": "https://www.instawork.com/careers"
+    },
+    {
+      "company": "SuperApp",
+      "careers_url": "https://superapp.chat/careers/"
+    },
+    {
+      "company": "Zscaler",
+      "careers_url": "https://www.zscaler.com/careers"
     }
   ]
 }
