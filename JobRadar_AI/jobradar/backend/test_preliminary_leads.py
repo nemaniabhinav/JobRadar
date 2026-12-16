@@ -36,3 +36,18 @@ class PreliminaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path=p.write(Path(tmp),day,rows)
             self.assertEqual(p.read(path),rows)
+
+    def test_unstop_explicit_gmt_offset_is_normalized_without_promoting_approval(self):
+        day=date(2026,12,16)
+        empty={"candidates":[]}
+        base={"company":"Example","title":"Intern","location":"India",
+              "url":"https://unstop.com/internships/example-123"}
+        candidates=[dict(base,reported_approved_at="2026-12-16 12:53:14 GMT+0530"),
+                    dict(base,company="Naive",reported_approved_at="2026-12-16 12:53:14"),
+                    dict(base,company="Old",reported_approved_at="2026-12-14 12:53:14 GMT+0530",
+                         reported_updated_at="2026-12-16T07:00:00Z")]
+        rows=p.build(day,empty,{"candidates":candidates},[],v.published_in_window,v.india_location)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["reported_at"],"2026-12-16T12:53:14+05:30")
+        self.assertEqual(rows[0]["status"],p.STATUS)
+        self.assertIn("original publication unconfirmed",rows[0]["timestamp_kind"])
