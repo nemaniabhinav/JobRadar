@@ -66,21 +66,36 @@ def collect(http_get=requests.get):
         return {"status": "missing RAPIDAPI_KEY", "candidates": []}
     if (os.getenv("RAPIDAPI_HOST") or HOST).strip() != HOST:
         return {"status": "invalid RAPIDAPI_HOST", "candidates": []}
+    rows = {}
+    searches = []
     try:
         pages = max(1, min(5, int(os.getenv('JSEARCH_PAGES','1'))))
-        # One page = one credit. Three-day upstream filter includes yesterday
-        # evening; exact rolling-window validation is performed using ATS dates.
-        response = http_get("https://" + HOST + "/search-v2",
-            headers={"x-rapidapi-key": key, "x-rapidapi-host": HOST},
-            params={"query": "jobs in India via LinkedIn", "country": "in",
-                    "language": "en", "date_posted": "3days", "num_pages": pages},
-            timeout=(5, 30), allow_redirects=False)
-        if response.status_code != 200:
-            return {"status": f"HTTP {response.status_code}", "candidates": []}
-        return {"status": "ok", "candidates": candidates(response.json())}
+        # Keep the same maximum total page budget; dedicate pages to student
+        # and technical roles rather than exhausting the budget on one query.
+        plan = [("jobs in India via LinkedIn", min(pages,2))]
+        if pages > 2:
+            plan.append(("software engineering internships freshers India via LinkedIn", min(pages-2,2)))
+        if pages > 4:
+            plan.append(("AI machine learning data science internships India via LinkedIn",1))
+        for query, count in plan:
+            response = http_get("https://" + HOST + "/search-v2",
+                headers={"x-rapidapi-key": key, "x-rapidapi-host": HOST},
+                params={"query":query,"country":"in","language":"en",
+                        "date_posted":"3days","num_pages":count},
+                timeout=(5,30),allow_redirects=False)
+            if response.status_code != 200:
+                return {"status":f"HTTP {response.status_code}","candidates":list(rows.values()),"searches":searches}
+            found = candidates(response.json())
+            searches.append({"query":query,"pages":count,"candidate_count":len(found)})
+            for row in found:
+                previous = rows.setdefault(row["id"],row)
+                if previous is not row:
+                    for field in ("links","linkedin_links"):
+                        previous[field] = list(dict.fromkeys(previous[field]+row[field]))
+        return {"status":"ok","candidates":list(rows.values()),"searches":searches}
     except (requests.RequestException, ValueError, TypeError):
-        # Do not log exceptions that might contain credentials or request details.
-        return {"status": "request or response failed", "candidates": []}
+        return {"status":"request or response failed","candidates":list(rows.values()),"searches":searches}
+
 
 def annotate(rows, audit, source_for_url, vacancy_key):
     """Match exact ATS vacancy IDs, never company/title fuzzy matches."""
