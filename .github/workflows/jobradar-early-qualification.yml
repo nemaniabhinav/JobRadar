@@ -1,0 +1,91 @@
+name: JobRadar early report qualification
+on:
+  push:
+    branches: [jobradar-early-report-dec16]
+    paths: ['.github/workflows/jobradar-early-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      REPORT_DIR: /tmp/jobradar-early-report
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Check existing production ledger without modifying delivery state
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import main
+          from datetime import datetime
+          with main.db() as conn:
+              exists = conn.execute("SELECT to_regclass('v3_delivery') IS NOT NULL AS present").fetchone()
+              if exists["present"]:
+                  row = conn.execute("SELECT status FROM v3_delivery WHERE day = %s", (datetime.now(main.IST).date(),)).fetchone()
+                  if row:
+                      raise RuntimeError("Today's production ledger already has an entry; early collection stopped")
+          print("No existing production delivery entry for today")
+          PY
+      - name: Collect early candidates with production source integrations, without email
+        env:
+          JSEARCH_ENABLED: ${{ vars.JSEARCH_ENABLED }}
+          JSEARCH_PAGES: '5'
+          UNSTOP_ENABLED: '1'
+          SOCIALTAP_ENABLED: '1'
+          SOCIALTAP_API_KEY: ${{ secrets.SOCIALTAP_API_KEY }}
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          RAPIDAPI_HOST: jsearch.p.rapidapi.com
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          JOBRADAR_HISTORY_ENABLED: '1'
+          JOBRADAR_COVERAGE_AUDIT: '1'
+          JOBRADAR_PRELIMINARY_ENABLED: '1'
+          JOBRADAR_ENFORCE_CUTOFF: '0'
+        run: python daily_report.py
+      - name: Independently verify and qualify early workbook
+        run: |
+          python - <<'PY'
+          import json
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+          from openpyxl import load_workbook
+          from verified_report import validate_workbook
+          path=Path("/tmp/jobradar-early-report")
+          files=list(path.glob("*.xlsx"))
+          assert len(files)==1, files
+          day=datetime.strptime(files[0].stem,"%d-%m-%Y").date()
+          count=validate_workbook(files[0],day)
+          now=datetime.now(timezone.utc)
+          book=load_workbook(files[0], read_only=True, data_only=True)
+          rows=book.active.iter_rows(values_only=True)
+          headers=list(next(rows))
+          timestamps=[datetime.fromisoformat(str(row[headers.index("posted")]).replace("Z","+00:00")) for row in rows]
+          book.close()
+          assert all(now-timedelta(hours=24) <= dt <= now for dt in timestamps), "Outside current rolling 24-hour window"
+          result={"verified_count":count,"minimum_required":60,"qualifies":count>=60,"delivery_attempted":False}
+          (path/"qualification.json").write_text(json.dumps(result,indent=2))
+          print("Verified vacancies:",count)
+          print("Minimum 60 qualifying verified vacancies:",count>=60)
+          print("Email explicitly disabled pending qualification review")
+          for kind in ("jsearch","unstop","socialtap"):
+              audits=list(path.glob(kind+"-audit-*.json"))
+              for audit in audits:
+                  data=json.loads(audit.read_text())
+                  print(kind,"status:",data.get("status","not reported"))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JobRadar-Early-Qualification
+          path: /tmp/jobradar-early-report/
+          if-no-files-found: ignore
+          retention-days: 3
