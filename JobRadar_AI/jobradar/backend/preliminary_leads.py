@@ -20,6 +20,19 @@ def key(row):
 def window(value,day,inside):
     return isinstance(value,str) and inside(value,day)
 
+def normalize_unstop_approval(value):
+    """Normalize only explicit timezone-aware approval timestamps, never updates."""
+    if not isinstance(value, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            dt = datetime.strptime(value, "%Y-%m-%d %H:%M:%S GMT%z")
+        except ValueError:
+            return None
+    return dt.isoformat() if dt.tzinfo is not None else None
+
 def build(day,jsearch,unstop,verified,inside,india_location,socialtap=None):
     out={}
     confirmed={fingerprint(r["company"],r["title"],r["location"]) for r in verified}
@@ -44,7 +57,7 @@ def build(day,jsearch,unstop,verified,inside,india_location,socialtap=None):
             continue
         # Approval is not original publication. Never substitute updated_at.
         add(c["company"],c["title"],c["location"],"Unstop",c["url"],
-            c.get("reported_approved_at"),"API-reported approval time; original publication unconfirmed")
+            normalize_unstop_approval(c.get("reported_approved_at")),"API-reported approval time; original publication unconfirmed")
     for post in (socialtap or {}).get("candidates",[]):
         if not window(post.get("published_at"),day,inside):
             continue

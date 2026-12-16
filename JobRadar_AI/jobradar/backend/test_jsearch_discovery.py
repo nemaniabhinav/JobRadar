@@ -27,6 +27,28 @@ class JSearchTests(unittest.TestCase):
         self.assertEqual(get.call_args.kwargs["params"]["num_pages"],1)
         self.assertFalse(get.call_args.kwargs["allow_redirects"])
 
+    def test_five_page_budget_diversifies_queries_and_deduplicates(self):
+        get=Mock()
+        get.return_value.status_code=200
+        get.return_value.json.return_value=self.job()
+        with patch.dict(os.environ,{"JSEARCH_ENABLED":"1","RAPIDAPI_KEY":"mock","RAPIDAPI_HOST":j.HOST,"JSEARCH_PAGES":"5"}):
+            result=j.collect(get)
+        params=[c.kwargs["params"] for c in get.call_args_list]
+        self.assertEqual(sum(p["num_pages"] for p in params),5)
+        self.assertEqual(len({p["query"] for p in params}),3)
+        self.assertEqual(len(result["candidates"]),1)
+
+    def test_budget_stops_after_rate_limit(self):
+        get=Mock()
+        ok=Mock(status_code=200)
+        ok.json.return_value=self.job()
+        get.side_effect=[ok,Mock(status_code=429)]
+        with patch.dict(os.environ,{"JSEARCH_ENABLED":"1","RAPIDAPI_KEY":"mock","RAPIDAPI_HOST":j.HOST,"JSEARCH_PAGES":"5"}):
+            result=j.collect(get)
+        self.assertEqual(result["status"],"HTTP 429")
+        self.assertEqual(get.call_count,2)
+        self.assertEqual(len(result["candidates"]),1)
+
     def test_unsafe_host_rejected(self):
         get=Mock()
         with patch.dict(os.environ,{"JSEARCH_ENABLED":"1","RAPIDAPI_KEY":"mock","RAPIDAPI_HOST":"evil.example"}):
