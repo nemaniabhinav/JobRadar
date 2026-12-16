@@ -1,0 +1,98 @@
+name: JobRadar safe no-email validation
+on:
+  push:
+    branches: [jobradar-safe-preview-dec16]
+    paths: ['.github/workflows/jobradar-safe-no-email-preview.yml']
+permissions:
+  contents: read
+jobs:
+  safe-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      REPORT_DIR: /tmp/jobradar-safe-preview
+      JOBRADAR_ENFORCE_CUTOFF: '0'
+      JOBRADAR_HISTORY_ENABLED: '0'
+      JOBRADAR_COVERAGE_AUDIT: '1'
+      JSEARCH_ENABLED: '0'
+      UNSTOP_ENABLED: '0'
+      SOCIALTAP_ENABLED: '0'
+      JOBRADAR_PRELIMINARY_ENABLED: '0'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt PyYAML
+      - name: Run production regression suite
+        run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability test_jsearch_discovery test_unstop_discovery test_preliminary_leads test_socialtap_discovery
+      - name: Exercise deployed schedule and ledger gates with isolated mocks
+        run: |
+          python - <<'PY'
+          import yaml, os, tempfile, sys, types
+          from pathlib import Path
+          from datetime import datetime, date
+          from unittest.mock import patch, MagicMock
+          from zoneinfo import ZoneInfo
+          w=yaml.load((Path(os.environ["GITHUB_WORKSPACE"])/".github/workflows/jobradar-daily-report.yml").read_text(), Loader=yaml.BaseLoader)
+          assert w["on"]["schedule"] == [{"cron":"30 12 * * *"},{"cron":"55 12 * * *"}]
+          def script(step):
+              return step["run"].split("<<'PY'\n",1)[1].rsplit("\nPY",1)[0]
+          clock=script(w["jobs"]["reporting-window"]["steps"][0])
+          steps=w["jobs"]["daily-report"]["steps"]
+          ledger=script(next(s for s in steps if s.get("id")=="delivery-check"))
+          def run(code, env, modules):
+              with tempfile.NamedTemporaryFile(mode="r+") as f:
+                  with patch.dict(os.environ, {"GITHUB_OUTPUT":f.name, **env}), patch.dict(sys.modules, modules):
+                      exec(compile(code,"<workflow-step>","exec"),{})
+                  f.seek(0)
+                  return f.read()
+          for h,m,expected in [(0,0,"false"),(12,9,"false"),(17,59,"false"),(18,0,"true"),(18,25,"true"),(23,59,"true")]:
+              fake=types.ModuleType("datetime")
+              fake.datetime=MagicMock()
+              fake.datetime.now.return_value=datetime(2026,12,16,h,m,tzinfo=ZoneInfo("Asia/Kolkata"))
+              assert run(clock,{}, {"datetime":fake})==f"ready={expected}\n"
+          for prod, exists, row, expected in [
+              ("0",False,None,"true"),("1",False,None,"true"),("1",True,None,"true"),("1",True,{"status":"sent"},"false"),("1",True,{"status":"pending"},"error")]:
+              main=types.ModuleType("main")
+              main.db=MagicMock()
+              conn=main.db.return_value.__enter__.return_value
+              conn.execute.return_value.fetchone.side_effect=[{"present":exists},row]
+              report=types.ModuleType("verified_report")
+              report.assert_reporting_cutoff=lambda: date(2026,12,16)
+              try:
+                  result=run(ledger,{"PRODUCTION":prod},{"main":main,"verified_report":report})
+              except RuntimeError:
+                  assert expected=="error"
+              else:
+                  assert result==f"needed={expected}\n"
+              if prod=="0": main.db.assert_not_called()
+          assert w["concurrency"]["cancel-in-progress"]=="false"
+          assert all("steps.delivery-check.outputs.needed" in s["if"] for s in steps if s.get("name","").startswith(("Generate","Independently","Deliver")))
+          print("11 isolated scheduling and ledger gate simulations passed")
+          PY
+      - name: Generate preview from public employer sources without delivery or paid discovery
+        run: python daily_report.py
+      - name: Independently validate preview workbook
+        run: |
+          python - <<'PY'
+          from datetime import datetime
+          from pathlib import Path
+          from verified_report import validate_workbook
+          files=list(Path("/tmp/jobradar-safe-preview").glob("*.xlsx"))
+          assert len(files)==1, files
+          day=datetime.strptime(files[0].stem,"%d-%m-%Y").date()
+          print("Preview verified rows:", validate_workbook(files[0],day))
+          print("Preview only; email delivery deliberately disabled.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JobRadar-Safe-Preview
+          path: /tmp/jobradar-safe-preview/
+          if-no-files-found: ignore
+          retention-days: 3
