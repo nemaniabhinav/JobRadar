@@ -13,6 +13,8 @@ jobs:
   send-preview:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      REPORT_DIR: /tmp/jobradar-authorized-early-preview
     defaults:
       run:
         working-directory: JobRadar_AI/jobradar/backend
