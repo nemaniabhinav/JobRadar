@@ -16,7 +16,6 @@ jobs:
       REPORT_DIR: /tmp/jobradar-safe-preview
       JOBRADAR_ENFORCE_CUTOFF: '0'
       JOBRADAR_HISTORY_ENABLED: '0'
-      JOBRADAR_COVERAGE_AUDIT: '1'
       JSEARCH_ENABLED: '0'
       UNSTOP_ENABLED: '0'
       SOCIALTAP_ENABLED: '0'
@@ -76,6 +75,8 @@ jobs:
           print("11 isolated scheduling and ledger gate simulations passed")
           PY
       - name: Generate preview from public employer sources without delivery or paid discovery
+        env:
+          JOBRADAR_COVERAGE_AUDIT: '1'
         run: python daily_report.py
       - name: Independently validate preview workbook
         run: |
