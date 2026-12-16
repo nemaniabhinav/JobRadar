@@ -1,0 +1,79 @@
+name: JobRadar coverage repair validation
+on:
+  push:
+    branches: [jobradar-coverage-repair-dec16]
+    paths: ['.github/workflows/jobradar-coverage-repair-preview.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      REPORT_DIR: /tmp/jobradar-coverage-repair
+      PYTHONUNBUFFERED: '1'
+      JSEARCH_ENABLED: '0'
+      UNSTOP_ENABLED: '0'
+      SOCIALTAP_ENABLED: '0'
+      JOBRADAR_HISTORY_ENABLED: '0'
+      JOBRADAR_ENFORCE_CUTOFF: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Full regression tests
+        run: python -m unittest -v test_employer_discovery test_v3_export test_verified_report test_verification test_external_source_policy test_v3_reliability test_jsearch_discovery test_unstop_discovery test_preliminary_leads test_socialtap_discovery
+      - uses: actions/download-artifact@v4
+        with:
+          name: JobRadar-Early-Qualification
+          path: /tmp/jobradar-prior-audit
+          run-id: 49745965422
+          github-token: ${{ github.token }}
+      - name: Replay today's captured platform candidates without spending credits
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from datetime import date
+          import preliminary_leads as p
+          import verified_report as v
+          root=Path("/tmp/jobradar-prior-audit")
+          day=date(2026,12,16)
+          audits=[json.loads(next(root.glob(kind+"-audit-*.json")).read_text()) for kind in ("jsearch","unstop","socialtap")]
+          rows=p.build(day,audits[0],audits[1],[],v.published_in_window,v.india_location,socialtap=audits[2])
+          assert all(r["status"]==p.STATUS for r in rows)
+          print("Reprocessed preliminary leads:",len(rows))
+          print("Unstop preliminary leads:",sum(r["source"]=="Unstop" for r in rows))
+          assert len(rows)>7
+          PY
+      - name: Live public employer verification only
+        env:
+          JOBRADAR_COVERAGE_AUDIT: '1'
+        run: python daily_report.py
+      - name: Validate updated employer workbook
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from datetime import datetime
+          from verified_report import validate_workbook
+          root=Path("/tmp/jobradar-coverage-repair")
+          file=next(root.glob("*.xlsx"))
+          print("Live verified vacancies:",validate_workbook(file,datetime.strptime(file.stem,"%d-%m-%Y").date()))
+          audit=json.loads(next(root.glob("coverage-audit-*.json")).read_text())
+          print("Employer boards:",audit["board_count"])
+          print("Board sources:",[x["source"] for x in audit["boards"]])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JobRadar-Coverage-Repair
+          path: /tmp/jobradar-coverage-repair/
+          if-no-files-found: ignore
+          retention-days: 3
