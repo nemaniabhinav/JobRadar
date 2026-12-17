@@ -9,6 +9,8 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      REPORT_DIR: /tmp/jobradar-supplemental-validation
     defaults:
       run:
         working-directory: JobRadar_AI/jobradar/backend
