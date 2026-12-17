@@ -7,9 +7,10 @@ on:
     - cron: "55 12 * * *"
   workflow_dispatch:
   push:
-    branches: [jobradar-v2]
+    branches: [main, jobradar-v2]
     paths:
-      # A dated marker is updated by the external 18:00 IST scheduler while main is frozen.
+      # Independent, dated recovery trigger; ordinary main pushes cannot send.
+      - '.github/jobradar-recovery-trigger.txt'
       - '.github/jobradar-daily-trigger.txt'
       - '.github/workflows/jobradar-daily-report.yml'
       - 'JobRadar_AI/jobradar/backend/verified_report.py'
@@ -26,20 +27,33 @@ jobs:
     outputs:
       ready: ${{ steps.clock.outputs.ready }}
     steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
       - name: Check reporting window before collecting jobs
         id: clock
         run: |
           python3 - <<'PY'
           import os
+          import json
+          from pathlib import Path
           from datetime import datetime
           from zoneinfo import ZoneInfo
           now = datetime.now(ZoneInfo("Asia/Kolkata"))
           ready = now.hour >= 18
+          if os.getenv("GITHUB_EVENT_NAME") == "push" and os.getenv("GITHUB_REF") == "refs/heads/main":
+              marker = ".github/jobradar-recovery-trigger.txt"
+              event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+              head = event.get("head_commit") or {}
+              changed = marker in (head.get("added") or []) + (head.get("modified") or [])
+              path = Path(marker)
+              valid = changed and path.is_file() and path.read_text().strip() == now.date().isoformat()
+              ready = ready and valid
+              print(f"Today's dated recovery marker valid: {valid}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"ready={str(ready).lower()}\n")
           print(f"IST clock: {now.isoformat()}; reporting window open: {ready}")
           if not ready:
-              print("Early trigger: skipping collection and delivery without using API credits.")
+              print("Early or unrelated trigger: skipping collection and delivery without using API credits.")
           PY
   daily-report:
     needs: reporting-window
@@ -134,7 +148,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Deliver verified daily report (production only)
-        if: steps.delivery-check.outputs.needed == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: steps.delivery-check.outputs.needed == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           JOBRADAR_HISTORY_ENABLED: '1'
