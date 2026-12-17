@@ -29,12 +29,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          fetch-depth: 2
       - name: Check reporting window before collecting jobs
         id: clock
         run: |
           python3 - <<'PY'
           import os
-          import json
+          import subprocess
           from pathlib import Path
           from datetime import datetime
           from zoneinfo import ZoneInfo
@@ -42,9 +44,7 @@ jobs:
           ready = now.hour >= 18
           if os.getenv("GITHUB_EVENT_NAME") == "push" and os.getenv("GITHUB_REF") == "refs/heads/main":
               marker = ".github/jobradar-recovery-trigger.txt"
-              event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-              head = event.get("head_commit") or {}
-              changed = marker in (head.get("added") or []) + (head.get("modified") or [])
+              changed = marker in subprocess.check_output(["git", "diff", "--name-only", "HEAD^", "HEAD", "--", marker], text=True).splitlines()
               path = Path(marker)
               valid = changed and path.is_file() and path.read_text().strip() == now.date().isoformat()
               ready = ready and valid
