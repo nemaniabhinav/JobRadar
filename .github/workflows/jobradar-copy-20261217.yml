@@ -1,0 +1,85 @@
+name: JobRadar requested report copy - 17 December
+on:
+  push:
+    branches: [jobradar-report-copy-20261217]
+    paths: ['.github/workflows/jobradar-copy-20261217.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: jobradar-requested-copy-20261217
+  cancel-in-progress: false
+jobs:
+  send-copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: JobRadar_AI/jobradar/backend
+    env:
+      REPORT_DIR: /tmp/jobradar-copy
+      JOBRADAR_DELIVERY_TEST: '1'
+      JOBRADAR_PRELIMINARY_ENABLED: '1'
+      JOBRADAR_HISTORY_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: JobRadar-Daily-V3
+          run-id: 50069499486
+          github-token: ${{ github.token }}
+          path: /tmp/jobradar-copy
+      - uses: actions/download-artifact@v4
+        with:
+          name: Combined-Discovery-Audit
+          run-id: 50069499486
+          github-token: ${{ github.token }}
+          path: /tmp/jobradar-copy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Validate and send exactly one requested copy
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          REPORT_FROM: ${{ vars.REPORT_FROM }}
+          REPORT_TO: ${{ secrets.REPORT_TO }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+        run: |
+          python - <<'PY'
+          from datetime import datetime
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          import verified_report
+          import preliminary_leads
+          day = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+          assert day.isoformat() == "2026-12-17", "Copy authorization is date-specific"
+          path = Path("/tmp/jobradar-copy/17-12-2026.xlsx")
+          assert verified_report.validate_workbook(path, day) == 1
+          leads = preliminary_leads.read(preliminary_leads.path_for(path.parent, day))
+          assert len(leads) == 8
+          print("Original report revalidated: 1 verified vacancy, 8 separate preliminary leads")
+          # Reuse the existing isolated, explicitly authorized delivery path,
+          # with a new dedicated copy ledger and provider idempotency scope.
+          source = Path("daily_report.py").read_text()
+          replacements = {
+              'v3_delivery_test': 'v3_delivery_requested_copy',
+              "'test' if test_delivery else 'daily'": "'requested-copy' if test_delivery else 'daily'",
+              '[TEST] ': '[REQUESTED COPY] ',
+              'One-time delivery validation; no action required. ': 'Requested copy of the original daily report. ',
+              'Test email accepted by': 'Requested copy accepted by',
+              'test ledger marked sent': 'copy ledger marked sent',
+              'Test email already accepted by provider': 'Requested copy already accepted by provider',
+          }
+          for old, new in replacements.items():
+              assert source.count(old) == 1, old
+              source = source.replace(old, new)
+          code = compile(source, "requested_copy.py", "exec")
+          module = {"__name__": "requested_copy"}
+          exec(code, module)
+          module["deliver"](path, test_delivery=True)
+          PY
