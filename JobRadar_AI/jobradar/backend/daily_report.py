@@ -16,7 +16,7 @@ import preliminary_leads
 from openpyxl import load_workbook
 
 
-def message_for(path, sender, recipient, test_delivery=False, leads_path=None, verified_count=None, lead_count=0):
+def message_for(path, sender, recipient, test_delivery=False, leads_path=None, verified_count=None, lead_count=0, leads_workbook=None):
     msg = EmailMessage()
     msg["Subject"] = ("[TEST] " if test_delivery else "") + f"JobRadar daily verified report {path.stem}"
     msg["From"] = sender
@@ -24,13 +24,16 @@ def message_for(path, sender, recipient, test_delivery=False, leads_path=None, v
     msg.set_content(("One-time delivery validation; no action required. " if test_delivery else "") +
                     "Attached is the single-sheet V3 report. Listings were checked "
                     "against official employer ATS sources. Confirm eligibility with the employer. " +
-                    (f"Verified vacancies: {verified_count}. " if verified_count is not None else "") +
-                    (f"A separate preliminary CSV contains {lead_count} unverified platform leads. "
+                    (f"Verified vacancies: {verified_count}. Daily verified target: 60; shortfall: {max(0,60-verified_count)}. " if verified_count is not None else "") +
+                    (f"A separate preliminary {'Excel workbook' if leads_workbook else 'CSV'} contains {lead_count} unverified platform leads. "
                      "These are not confirmed fresh or open vacancies; check each source before applying." if leads_path else ""))
     msg.add_attachment(path.read_bytes(), maintype="application",
                        subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        filename=path.name)
-    if leads_path:
+    if leads_workbook:
+        msg.add_attachment(leads_workbook.read_bytes(), maintype="application",
+                           subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",filename=leads_workbook.name)
+    elif leads_path:
         msg.add_attachment(leads_path.read_bytes(), maintype="text", subtype="csv", filename=leads_path.name)
     return msg
 
@@ -47,10 +50,15 @@ def deliver(path, *, test_delivery=False):
     verified_count = report.validate_workbook(path, day)
     leads_path = preliminary_leads.path_for(path.parent,day)
     leads = []
+    leads_workbook = None
     if os.getenv('JOBRADAR_PRELIMINARY_ENABLED') == '1' and leads_path.exists():
         leads = preliminary_leads.read(leads_path)
         if not all(report.published_in_window(row['reported_at'],day) for row in leads):
             raise ValueError('Preliminary lead outside source-reported date window')
+        candidate = preliminary_leads.workbook_path(path.parent,day)
+        if candidate.is_file():
+            preliminary_leads.validate_workbook(candidate,leads,day)
+            leads_workbook = candidate
     else:
         leads_path = None
     use_resend = bool(os.getenv("RESEND_API_KEY"))
@@ -58,9 +66,9 @@ def deliver(path, *, test_delivery=False):
     for key in required:
         if not os.environ.get(key):
             raise RuntimeError(f"Missing delivery configuration: {key}")
-    digest = hashlib.sha256(path.read_bytes() + (leads_path.read_bytes() if leads_path else b'')).hexdigest()
+    digest = hashlib.sha256(path.read_bytes() + (leads_path.read_bytes() if leads_path else b'') + (leads_workbook.read_bytes() if leads_workbook else b'')).hexdigest()
     sender = (os.getenv("REPORT_FROM") or "JobRadar AI <onboarding@resend.dev>") if use_resend else os.environ["SMTP_USER"]
-    msg = message_for(path, sender, os.environ["REPORT_TO"], test_delivery, leads_path, verified_count, len(leads))
+    msg = message_for(path, sender, os.environ["REPORT_TO"], test_delivery, leads_path, verified_count, len(leads), leads_workbook)
     provider = "Resend" if use_resend else "SMTP"
     use_history = vacancy_history.enabled() and not test_delivery
     rows = []

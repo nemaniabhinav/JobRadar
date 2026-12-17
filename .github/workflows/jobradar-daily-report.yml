@@ -114,6 +114,7 @@ jobs:
           SOCIALTAP_ENABLED: '1'
           SOCIALTAP_API_KEY: ${{ secrets.SOCIALTAP_API_KEY }}
           JOBRADAR_PRELIMINARY_ENABLED: '1'
+          JOBRADAR_PUBLIC_SEARCH_ENABLED: '1'
           JSEARCH_PAGES: '5'
           JOBRADAR_HISTORY_ENABLED: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -155,6 +156,7 @@ jobs:
             /tmp/jobradar-daily-v3/socialtap-audit-*.json
             /tmp/jobradar-daily-v3/coverage-audit-*.json
             /tmp/jobradar-daily-v3/PRELIMINARY-leads-*.csv
+            /tmp/jobradar-daily-v3/supplemental/PRELIMINARY-leads-*.xlsx
           if-no-files-found: ignore
           retention-days: 14
       - name: Hold validated report until 18:00 IST
@@ -180,6 +182,7 @@ jobs:
           JOBRADAR_HISTORY_ENABLED: '1'
           JOBRADAR_ENFORCE_CUTOFF: '1'
           JOBRADAR_PRELIMINARY_ENABLED: '1'
+          JOBRADAR_PUBLIC_SEARCH_ENABLED: '1'
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           REPORT_FROM: ${{ vars.REPORT_FROM }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
